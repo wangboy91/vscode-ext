@@ -3,6 +3,7 @@ import { Loader2, AlertCircle, RotateCw } from 'lucide-react';
 import {
   AttachedContext,
   ExtensionToWebviewMessage,
+  ImageAttachment,
   WebviewStateSnapshot,
 } from '../../protocol/types';
 import { getVsCodeApi } from './vscodeApi';
@@ -29,6 +30,7 @@ export const App: React.FC = () => {
   const [state, setState] = useState<WebviewStateSnapshot>(INITIAL_STATE);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [attachments, setAttachments] = useState<AttachedContext[]>([]);
+  const [images, setImages] = useState<ImageAttachment[]>([]);
   const inputRef = useRef<HTMLTextAreaElement>(null);
 
   useEffect(() => {
@@ -44,6 +46,9 @@ export const App: React.FC = () => {
           }
           return [...prev, msg.payload];
         });
+        inputRef.current?.focus();
+      } else if (msg.type === 'attachImages') {
+        setImages((prev) => [...prev, ...msg.payload]);
         inputRef.current?.focus();
       } else if (msg.type === 'focusInput') {
         setHistoryOpen(false);
@@ -66,8 +71,10 @@ export const App: React.FC = () => {
       type: 'sendMessage',
       text,
       attachments: attachments.length > 0 ? attachments : undefined,
+      images: images.length > 0 ? images : undefined,
     });
     setAttachments([]);
+    setImages([]);
     setHistoryOpen(false);
   };
 
@@ -179,10 +186,16 @@ export const App: React.FC = () => {
         availableModels={state.availableModels}
         activeEditor={state.activeEditor}
         attachments={attachments}
+        images={images}
         queuedMessages={state.queuedMessages}
         onSend={handleSend}
         onInterrupt={() => vscode.postMessage({ type: 'interrupt' })}
         onPickFiles={() => vscode.postMessage({ type: 'pickFiles' })}
+        onPickImages={() => vscode.postMessage({ type: 'pickImages' })}
+        onAddImages={(added) => setImages((prev) => [...prev, ...added])}
+        onRemoveImage={(id) =>
+          setImages((prev) => prev.filter((img) => img.id !== id))
+        }
         onAttachActiveFile={handleAttachActiveFile}
         onRemoveAttachment={(id) =>
           setAttachments((prev) => prev.filter((a) => a.id !== id))

@@ -11,6 +11,7 @@ import {
   DroidSessionSettings,
   DroidTokenUsage,
   ExtensionToWebviewMessage,
+  ImageAttachment,
   PermissionRequestItem,
   TimelineItem,
   WebviewStateSnapshot,
@@ -51,6 +52,35 @@ function extractTextFromContent(content: unknown): string {
       .join('\n');
   }
   return '';
+}
+
+function extractImagesFromContent(content: unknown): ImageAttachment[] {
+  if (!Array.isArray(content)) return [];
+  const images: ImageAttachment[] = [];
+  for (let i = 0; i < content.length; i++) {
+    const block = content[i];
+    if (!block || typeof block !== 'object') continue;
+    const b = block as Record<string, unknown>;
+    if (b.type === 'image') {
+      const src = (b.source as Record<string, unknown> | undefined) || b;
+      const data = typeof src.data === 'string' ? src.data : '';
+      const mediaType =
+        typeof src.media_type === 'string'
+          ? src.media_type
+          : typeof src.mediaType === 'string'
+            ? src.mediaType
+            : 'image/png';
+      if (data) {
+        images.push({
+          id: `img-${i}-${data.slice(0, 12)}`,
+          name: `image-${i + 1}`,
+          mediaType,
+          data,
+        });
+      }
+    }
+  }
+  return images;
 }
 
 function extractFilePath(input: Record<string, unknown>): string | undefined {
@@ -323,7 +353,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
       }
 
       case 'sendMessage': {
-        await this.handleSendUserMessage(msg.text, msg.attachments);
+        await this.handleSendUserMessage(msg.text, msg.attachments, msg.images);
         break;
       }
 
@@ -412,6 +442,11 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
         break;
       }
 
+      case 'pickImages': {
+        await this.pickImageFiles();
+        break;
+      }
+
       case 'openSettings': {
         await vscode.commands.executeCommand('workbench.action.openSettings', 'droidSidebar');
         break;
@@ -431,7 +466,8 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
 
   private async handleSendUserMessage(
     rawText: string,
-    attachments?: AttachedContext[]
+    attachments?: AttachedContext[],
+    images?: ImageAttachment[]
   ): Promise<void> {
     if (!this.client || !this.client.isRunning()) {
       await this.startSession();
@@ -440,7 +476,12 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
       return;
     }
 
-    let finalPrompt = rawText;
+    const effectiveText = rawText.trim() || (images && images.length > 0 ? '请查看附件图片' : '');
+    if (!effectiveText) {
+      return;
+    }
+
+    let finalPrompt = effectiveText;
     if (attachments && attachments.length > 0) {
       const blocks = attachments.map((att) => {
         if (att.type === 'selection' && att.content) {
@@ -448,7 +489,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
         }
         return `[Context File: ${att.relativePath}]`;
       });
-      finalPrompt = `${blocks.join('\n\n')}\n\n${rawText}`;
+      finalPrompt = `${blocks.join('\n\n')}\n\n${effectiveText}`;
     }
 
     const now = Date.now();
@@ -456,7 +497,8 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
     if (this.sessionId) {
       const isFirst = this.items.filter((i) => i.kind === 'user').length === 0;
       if (isFirst && this.sessionTitle === '新会话') {
-        this.sessionTitle = rawText.length > 36 ? rawText.slice(0, 36) + '...' : rawText;
+        this.sessionTitle =
+          effectiveText.length > 36 ? effectiveText.slice(0, 36) + '...' : effectiveText;
       }
       this.store.upsert({
         id: this.sessionId,
@@ -464,12 +506,21 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
         cwd: this.getWorkspaceCwd(),
         createdAt: now,
         updatedAt: now,
-        preview: rawText.slice(0, 80),
+        preview: effectiveText.slice(0, 80),
       });
     }
 
+    const rpcImages =
+      images && images.length > 0
+        ? images.map((img) => ({
+            type: 'base64' as const,
+            data: img.data,
+            mediaType: img.mediaType,
+          }))
+        : undefined;
+
     try {
-      await this.client.addUserMessage(finalPrompt);
+      await this.client.addUserMessage(finalPrompt, rpcImages);
     } catch (err) {
       this.items.push({
         kind: 'notice',
@@ -592,11 +643,13 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
 
         if (role === 'user') {
           const text = extractTextFromContent(msg.content);
-          if (text && !this.items.some((i) => i.id === id)) {
+          const images = extractImagesFromContent(msg.content);
+          if ((text || images.length > 0) && !this.items.some((i) => i.id === id)) {
             this.items.push({
               kind: 'user',
               id,
               text,
+              ...(images.length > 0 ? { images } : {}),
               createdAt,
             });
           }
@@ -891,6 +944,46 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
           relativePath: item.description,
         },
       });
+    }
+  }
+
+  private async pickImageFiles(): Promise<void> {
+    const uris = await vscode.window.showOpenDialog({
+      canSelectMany: true,
+      openLabel: '附加图片',
+      filters: {
+        Images: ['png', 'jpg', 'jpeg', 'webp', 'gif'],
+      },
+    });
+    if (!uris || uris.length === 0) return;
+
+    const mimeMap: Record<string, string> = {
+      '.png': 'image/png',
+      '.jpg': 'image/jpeg',
+      '.jpeg': 'image/jpeg',
+      '.webp': 'image/webp',
+      '.gif': 'image/gif',
+    };
+
+    const payload: ImageAttachment[] = [];
+    for (const uri of uris) {
+      try {
+        const buf = fs.readFileSync(uri.fsPath);
+        const ext = path.extname(uri.fsPath).toLowerCase();
+        const mediaType = mimeMap[ext] || 'image/png';
+        payload.push({
+          id: `img-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+          name: path.basename(uri.fsPath),
+          mediaType,
+          data: buf.toString('base64'),
+        });
+      } catch {
+        // ignore unreadable files
+      }
+    }
+
+    if (payload.length > 0) {
+      this.postMessage({ type: 'attachImages', payload });
     }
   }
 

@@ -3,6 +3,7 @@ import {
   ArrowUp,
   Square,
   Paperclip,
+  ImagePlus,
   X,
   FileCode2,
   Cpu,
@@ -15,6 +16,7 @@ import {
   AttachedContext,
   DroidModelInfo,
   DroidSessionSettings,
+  ImageAttachment,
 } from '../../../protocol/types';
 
 interface Props {
@@ -24,10 +26,14 @@ interface Props {
   availableModels: DroidModelInfo[];
   activeEditor?: ActiveEditorInfo;
   attachments: AttachedContext[];
+  images: ImageAttachment[];
   queuedMessages: Array<{ id?: string; text: string }>;
   onSend: (text: string) => void;
   onInterrupt: () => void;
   onPickFiles: () => void;
+  onPickImages: () => void;
+  onAddImages: (images: ImageAttachment[]) => void;
+  onRemoveImage: (id: string) => void;
   onAttachActiveFile: () => void;
   onRemoveAttachment: (id: string) => void;
   onUpdateSettings: (patch: {
@@ -55,6 +61,28 @@ const REASONING_LABELS: Record<string, string> = {
   max: '最大',
 };
 
+function readFileAsImageAttachment(file: File): Promise<ImageAttachment | null> {
+  return new Promise((resolve) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const result = typeof reader.result === 'string' ? reader.result : '';
+      const match = result.match(/^data:([^;]+);base64,(.+)$/);
+      if (!match) {
+        resolve(null);
+        return;
+      }
+      resolve({
+        id: `paste-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+        name: file.name || 'pasted-image.png',
+        mediaType: match[1] || file.type || 'image/png',
+        data: match[2],
+      });
+    };
+    reader.onerror = () => resolve(null);
+    reader.readAsDataURL(file);
+  });
+}
+
 export const Composer: React.FC<Props> = ({
   disabled,
   isBusy,
@@ -62,16 +90,21 @@ export const Composer: React.FC<Props> = ({
   availableModels,
   activeEditor,
   attachments,
+  images,
   queuedMessages,
   onSend,
   onInterrupt,
   onPickFiles,
+  onPickImages,
+  onAddImages,
+  onRemoveImage,
   onAttachActiveFile,
   onRemoveAttachment,
   onUpdateSettings,
   inputRef,
 }) => {
   const [text, setText] = useState('');
+  const [isDragOver, setIsDragOver] = useState(false);
   const composingRef = useRef(false);
 
   const visibleModels = useMemo(() => {
@@ -87,10 +120,11 @@ export const Composer: React.FC<Props> = ({
   const reasoningOptions = currentModel?.supportedReasoningEfforts || ['low', 'medium', 'high'];
   const autonomyOptions = settings.availableAutonomyLevels || ['off', 'low', 'medium', 'high'];
 
+  const canSend = !disabled && (text.trim().length > 0 || images.length > 0);
+
   const handleSubmit = () => {
-    const trimmed = text.trim();
-    if (!trimmed || disabled) return;
-    onSend(trimmed);
+    if (!canSend) return;
+    onSend(text.trim());
     setText('');
     if (inputRef.current) {
       inputRef.current.style.height = 'auto';
@@ -109,6 +143,51 @@ export const Composer: React.FC<Props> = ({
     const el = e.target;
     el.style.height = 'auto';
     el.style.height = `${Math.min(el.scrollHeight, 160)}px`;
+  };
+
+  const processImageFiles = async (files: File[]) => {
+    const imgFiles = files.filter((f) => f.type.startsWith('image/'));
+    if (imgFiles.length === 0) return;
+    const loaded = await Promise.all(imgFiles.map(readFileAsImageAttachment));
+    const valid = loaded.filter((x): x is ImageAttachment => x !== null);
+    if (valid.length > 0) {
+      onAddImages(valid);
+    }
+  };
+
+  const handlePaste = (e: React.ClipboardEvent<HTMLTextAreaElement>) => {
+    const items = Array.from(e.clipboardData?.items || []);
+    const imageFiles: File[] = [];
+    for (const item of items) {
+      if (item.kind === 'file' && item.type.startsWith('image/')) {
+        const file = item.getAsFile();
+        if (file) imageFiles.push(file);
+      }
+    }
+    if (imageFiles.length > 0) {
+      e.preventDefault();
+      void processImageFiles(imageFiles);
+    }
+  };
+
+  const handleDragOver = (e: React.DragEvent<HTMLDivElement>) => {
+    if (e.dataTransfer?.types?.includes('Files')) {
+      e.preventDefault();
+      setIsDragOver(true);
+    }
+  };
+
+  const handleDragLeave = () => {
+    setIsDragOver(false);
+  };
+
+  const handleDrop = (e: React.DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    setIsDragOver(false);
+    const files = Array.from(e.dataTransfer?.files || []);
+    if (files.length > 0) {
+      void processImageFiles(files);
+    }
   };
 
   const alreadyAttachedActive =
@@ -156,16 +235,47 @@ export const Composer: React.FC<Props> = ({
         ))}
       </div>
 
-      <div className="composer-box">
+      <div
+        className={`composer-box ${isDragOver ? 'is-drag-over' : ''}`}
+        onDragOver={handleDragOver}
+        onDragLeave={handleDragLeave}
+        onDrop={handleDrop}
+      >
+        {images.length > 0 && (
+          <div className="composer-images">
+            {images.map((img) => (
+              <div key={img.id} className="composer-image-thumb" title={img.name}>
+                <img
+                  src={`data:${img.mediaType};base64,${img.data}`}
+                  alt={img.name}
+                />
+                <button
+                  type="button"
+                  className="composer-image-remove"
+                  onClick={() => onRemoveImage(img.id)}
+                  title="移除图片"
+                >
+                  <X size={11} />
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
+
         <textarea
           ref={inputRef}
           className="composer-textarea"
           rows={1}
           value={text}
           disabled={disabled}
-          placeholder={isBusy ? '提出后续变更要求（将自动排队）...' : '向 Droid 下达任务，Enter 发送，Shift+Enter 换行...'}
+          placeholder={
+            isBusy
+              ? '提出后续变更要求（支持 Ctrl+V 粘贴截图）...'
+              : '向 Droid 下达任务，支持 Ctrl+V 粘贴截图，Enter 发送...'
+          }
           onChange={handleInput}
           onKeyDown={handleKeyDown}
+          onPaste={handlePaste}
           onCompositionStart={() => {
             composingRef.current = true;
           }}
@@ -180,10 +290,20 @@ export const Composer: React.FC<Props> = ({
               type="button"
               className="toolbar-icon-btn"
               onClick={onPickFiles}
-              title="附加工作区文件 (@)"
+              title="附加工作区文件"
               disabled={disabled}
             >
               <Paperclip size={13} />
+            </button>
+
+            <button
+              type="button"
+              className="toolbar-icon-btn"
+              onClick={onPickImages}
+              title="添加图片（也支持 Ctrl+V 粘贴或拖入）"
+              disabled={disabled}
+            >
+              <ImagePlus size={13} />
             </button>
 
             {visibleModels.length > 0 && (
@@ -254,7 +374,7 @@ export const Composer: React.FC<Props> = ({
               type="button"
               className="send-btn"
               onClick={handleSubmit}
-              disabled={disabled || !text.trim()}
+              disabled={!canSend}
               title="发送"
             >
               <ArrowUp size={14} />

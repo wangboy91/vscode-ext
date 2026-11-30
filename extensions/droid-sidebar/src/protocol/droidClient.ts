@@ -277,8 +277,15 @@ export class DroidClient extends EventEmitter {
     this.proc.stdin.write(JSON.stringify(payload) + '\n');
   }
 
-  public async addUserMessage(text: string): Promise<void> {
-    await this.sendRequest('droid.add_user_message', { text });
+  public async addUserMessage(
+    text: string,
+    images?: Array<{ type: 'base64'; data: string; mediaType: string }>
+  ): Promise<void> {
+    const params: Record<string, unknown> = { text };
+    if (images && images.length > 0) {
+      params.images = images;
+    }
+    await this.sendRequest('droid.add_user_message', params);
   }
 
   public async updateSettings(patch: {

@@ -1,7 +1,7 @@
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { SessionSummary, TimelineItem } from '../protocol/types';
+import { ImageAttachment, SessionSummary, TimelineItem } from '../protocol/types';
 
 function normalizePath(p: string): string {
   return path.resolve(p).replace(/[\\/]+$/, '').toLowerCase();
@@ -242,11 +242,38 @@ export function loadLocalDroidSessionTimeline(sessionId: string): {
       }
 
       const text = extractText(content);
-      if (text && !text.startsWith('<system-reminder>')) {
+      const images: ImageAttachment[] = [];
+      if (Array.isArray(content)) {
+        for (let i = 0; i < content.length; i++) {
+          const block = content[i];
+          if (!block || typeof block !== 'object') continue;
+          const b = block as Record<string, unknown>;
+          if (b.type === 'image') {
+            const src = (b.source as Record<string, unknown> | undefined) || b;
+            const data = typeof src.data === 'string' ? src.data : '';
+            const mediaType =
+              typeof src.media_type === 'string'
+                ? src.media_type
+                : typeof src.mediaType === 'string'
+                  ? src.mediaType
+                  : 'image/png';
+            if (data) {
+              images.push({
+                id: `hist-img-${id}-${i}`,
+                name: `image-${i + 1}`,
+                mediaType,
+                data,
+              });
+            }
+          }
+        }
+      }
+      if ((text && !text.startsWith('<system-reminder>')) || images.length > 0) {
         items.push({
           kind: 'user',
           id,
           text,
+          ...(images.length > 0 ? { images } : {}),
           createdAt,
         });
       }

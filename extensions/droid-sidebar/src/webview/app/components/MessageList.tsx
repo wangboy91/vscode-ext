@@ -139,7 +139,21 @@ export const MessageList: React.FC<Props> = ({
         if (item.kind === 'user') {
           return (
             <div key={item.id} className="msg-user-row">
-              <div className="msg-user-bubble">{item.text}</div>
+              <div className="msg-user-bubble">
+                {item.images && item.images.length > 0 && (
+                  <div className="msg-user-images">
+                    {item.images.map((img) => (
+                      <img
+                        key={img.id}
+                        className="msg-user-image"
+                        src={`data:${img.mediaType};base64,${img.data}`}
+                        alt={img.name}
+                      />
+                    ))}
+                  </div>
+                )}
+                {item.text && <div>{item.text}</div>}
+              </div>
             </div>
           );
         }

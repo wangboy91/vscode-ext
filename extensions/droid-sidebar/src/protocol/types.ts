@@ -48,11 +48,19 @@ export interface AttachedContext {
   content?: string;
 }
 
+export interface ImageAttachment {
+  id: string;
+  name: string;
+  mediaType: string;
+  data: string; // raw base64 without data: prefix
+}
+
 export type TimelineItem =
   | {
       kind: 'user';
       id: string;
       text: string;
+      images?: ImageAttachment[];
       createdAt: number;
     }
   | {
@@ -139,11 +147,12 @@ export interface WebviewStateSnapshot {
 export type ExtensionToWebviewMessage =
   | { type: 'state'; payload: WebviewStateSnapshot }
   | { type: 'attachContext'; payload: AttachedContext }
+  | { type: 'attachImages'; payload: ImageAttachment[] }
   | { type: 'focusInput' };
 
 export type WebviewToExtensionMessage =
   | { type: 'ready' }
-  | { type: 'sendMessage'; text: string; attachments?: AttachedContext[] }
+  | { type: 'sendMessage'; text: string; attachments?: AttachedContext[]; images?: ImageAttachment[] }
   | { type: 'interrupt' }
   | { type: 'newSession' }
   | { type: 'loadSession'; sessionId: string }
@@ -153,6 +162,7 @@ export type WebviewToExtensionMessage =
   | { type: 'openFile'; filePath: string; line?: number }
   | { type: 'openDiff'; filePath: string }
   | { type: 'pickFiles' }
+  | { type: 'pickImages' }
   | { type: 'openSettings' }
   | { type: 'refreshSessions' }
   | { type: 'restart' };
