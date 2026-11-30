@@ -1,0 +1,158 @@
+export interface DroidModelInfo {
+  id: string;
+  modelId: string;
+  modelProvider: string;
+  displayName: string;
+  shortDisplayName: string;
+  supportedReasoningEfforts: string[];
+  defaultReasoningEffort: string;
+  deprecated?: boolean;
+  isCustom?: boolean;
+  tokenMultiplier?: number;
+}
+
+export interface DroidSessionSettings {
+  modelId?: string;
+  reasoningEffort?: string;
+  autonomyMode?: string;
+  autonomyLevel?: string;
+  interactionMode?: string;
+  availableAutonomyLevels?: string[];
+}
+
+export interface DroidTokenUsage {
+  inputTokens: number;
+  outputTokens: number;
+  cacheCreationTokens?: number;
+  cacheReadTokens?: number;
+  thinkingTokens?: number;
+  factoryCredits?: number;
+}
+
+export interface DroidMcpSummary {
+  total: number;
+  connected: number;
+  connecting: number;
+  failed: number;
+  disabled: number;
+}
+
+export interface AttachedContext {
+  id: string;
+  type: 'file' | 'selection';
+  label: string;
+  filePath: string;
+  relativePath: string;
+  startLine?: number;
+  endLine?: number;
+  content?: string;
+}
+
+export type TimelineItem =
+  | {
+      kind: 'user';
+      id: string;
+      text: string;
+      createdAt: number;
+    }
+  | {
+      kind: 'assistant';
+      id: string;
+      text: string;
+      thinking?: string;
+      isStreaming?: boolean;
+      createdAt: number;
+      modelId?: string;
+    }
+  | {
+      kind: 'tool';
+      id: string;
+      outerToolUseId?: string;
+      name: string;
+      status: 'running' | 'completed' | 'error';
+      summary: string;
+      input: Record<string, unknown>;
+      output?: string;
+      exitCode?: number;
+      filePath?: string;
+      createdAt: number;
+    }
+  | {
+      kind: 'notice';
+      id: string;
+      text: string;
+      tone: 'info' | 'warning' | 'error' | 'compaction';
+      createdAt: number;
+    };
+
+export interface PermissionRequestItem {
+  rpcId: string;
+  toolName: string;
+  title: string;
+  detail: string;
+  options: Array<{
+    id: string;
+    label: string;
+    decision: 'allow' | 'allow_always' | 'deny';
+  }>;
+  rawParams: Record<string, unknown>;
+}
+
+export interface SessionSummary {
+  id: string;
+  title: string;
+  cwd: string;
+  createdAt: number;
+  updatedAt: number;
+  preview?: string;
+}
+
+export interface ActiveEditorInfo {
+  filePath: string;
+  relativePath: string;
+  fileName: string;
+  selection?: {
+    startLine: number;
+    endLine: number;
+    text: string;
+  };
+}
+
+export interface WebviewStateSnapshot {
+  connectionState: 'disconnected' | 'connecting' | 'ready' | 'error';
+  errorMessage?: string;
+  sessionId?: string;
+  sessionTitle: string;
+  cwd: string;
+  workingState: string;
+  settings: DroidSessionSettings;
+  availableModels: DroidModelInfo[];
+  mcpSummary?: DroidMcpSummary;
+  tokenUsage?: DroidTokenUsage;
+  queuedMessages: Array<{ id?: string; text: string }>;
+  items: TimelineItem[];
+  pendingPermissions: PermissionRequestItem[];
+  sessions: SessionSummary[];
+  activeEditor?: ActiveEditorInfo;
+}
+
+export type ExtensionToWebviewMessage =
+  | { type: 'state'; payload: WebviewStateSnapshot }
+  | { type: 'attachContext'; payload: AttachedContext }
+  | { type: 'focusInput' };
+
+export type WebviewToExtensionMessage =
+  | { type: 'ready' }
+  | { type: 'sendMessage'; text: string; attachments?: AttachedContext[] }
+  | { type: 'interrupt' }
+  | { type: 'newSession' }
+  | { type: 'loadSession'; sessionId: string }
+  | { type: 'deleteSession'; sessionId: string }
+  | { type: 'updateSettings'; patch: { modelId?: string; reasoningEffort?: string; autonomyLevel?: string } }
+  | { type: 'respondPermission'; rpcId: string; decision: 'allow' | 'allow_always' | 'deny' }
+  | { type: 'openFile'; filePath: string; line?: number }
+  | { type: 'openDiff'; filePath: string }
+  | { type: 'pickFiles' }
+  | { type: 'openSettings' }
+  | { type: 'refreshSessions' }
+  | { type: 'restart' };

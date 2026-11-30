@@ -1,0 +1,197 @@
+import React, { useEffect, useRef, useState } from 'react';
+import { Loader2, AlertCircle, RotateCw } from 'lucide-react';
+import {
+  AttachedContext,
+  ExtensionToWebviewMessage,
+  WebviewStateSnapshot,
+} from '../../protocol/types';
+import { getVsCodeApi } from './vscodeApi';
+import { Header } from './components/Header';
+import { HistoryPopover } from './components/HistoryPopover';
+import { MessageList } from './components/MessageList';
+import { Composer } from './components/Composer';
+
+const INITIAL_STATE: WebviewStateSnapshot = {
+  connectionState: 'connecting',
+  sessionTitle: '新会话',
+  cwd: '',
+  workingState: 'idle',
+  settings: {},
+  availableModels: [],
+  queuedMessages: [],
+  items: [],
+  pendingPermissions: [],
+  sessions: [],
+};
+
+export const App: React.FC = () => {
+  const vscode = getVsCodeApi();
+  const [state, setState] = useState<WebviewStateSnapshot>(INITIAL_STATE);
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [attachments, setAttachments] = useState<AttachedContext[]>([]);
+  const inputRef = useRef<HTMLTextAreaElement>(null);
+
+  useEffect(() => {
+    const handler = (event: MessageEvent<ExtensionToWebviewMessage>) => {
+      const msg = event.data;
+      if (!msg) return;
+      if (msg.type === 'state') {
+        setState(msg.payload);
+      } else if (msg.type === 'attachContext') {
+        setAttachments((prev) => {
+          if (prev.some((a) => a.id === msg.payload.id)) {
+            return prev;
+          }
+          return [...prev, msg.payload];
+        });
+        inputRef.current?.focus();
+      } else if (msg.type === 'focusInput') {
+        setHistoryOpen(false);
+        setTimeout(() => inputRef.current?.focus(), 50);
+      }
+    };
+
+    window.addEventListener('message', handler);
+    vscode.postMessage({ type: 'ready' });
+    return () => window.removeEventListener('message', handler);
+  }, [vscode]);
+
+  const isBusy =
+    state.workingState !== '' &&
+    state.workingState !== 'idle' &&
+    state.connectionState === 'ready';
+
+  const handleSend = (text: string) => {
+    vscode.postMessage({
+      type: 'sendMessage',
+      text,
+      attachments: attachments.length > 0 ? attachments : undefined,
+    });
+    setAttachments([]);
+    setHistoryOpen(false);
+  };
+
+  const handleToggleHistory = () => {
+    setHistoryOpen((prev) => {
+      const next = !prev;
+      if (next) {
+        vscode.postMessage({ type: 'refreshSessions' });
+      }
+      return next;
+    });
+  };
+
+  const handleAttachActiveFile = () => {
+    if (!state.activeEditor) return;
+    const ed = state.activeEditor;
+    const att: AttachedContext = {
+      id: `file:${ed.filePath}`,
+      type: 'file',
+      label: ed.fileName,
+      filePath: ed.filePath,
+      relativePath: ed.relativePath,
+    };
+    setAttachments((prev) =>
+      prev.some((a) => a.id === att.id) ? prev : [...prev, att]
+    );
+  };
+
+  return (
+    <div className="droid-root">
+      <div className="droid-header-anchor">
+        <Header
+          title={state.sessionTitle}
+          historyOpen={historyOpen}
+          connectionState={state.connectionState}
+          mcpSummary={state.mcpSummary}
+          tokenUsage={state.tokenUsage}
+          onToggleHistory={handleToggleHistory}
+          onOpenSettings={() => vscode.postMessage({ type: 'openSettings' })}
+          onNewSession={() => {
+            setHistoryOpen(false);
+            setAttachments([]);
+            vscode.postMessage({ type: 'newSession' });
+          }}
+          onRestart={() => vscode.postMessage({ type: 'restart' })}
+        />
+
+        <HistoryPopover
+          open={historyOpen}
+          sessions={state.sessions}
+          activeSessionId={state.sessionId}
+          onSelect={(sessionId) => {
+            setHistoryOpen(false);
+            vscode.postMessage({ type: 'loadSession', sessionId });
+          }}
+          onDelete={(sessionId) =>
+            vscode.postMessage({ type: 'deleteSession', sessionId })
+          }
+          onClose={() => setHistoryOpen(false)}
+        />
+      </div>
+
+      {state.connectionState === 'error' && (
+        <div className="error-banner">
+          <AlertCircle size={14} />
+          <span className="error-banner-text">
+            {state.errorMessage || '连接 Droid 失败'}
+          </span>
+          <button
+            type="button"
+            className="retry-btn"
+            onClick={() => vscode.postMessage({ type: 'restart' })}
+          >
+            <RotateCw size={12} />
+            <span>重试</span>
+          </button>
+        </div>
+      )}
+
+      {state.connectionState === 'connecting' && state.items.length === 0 ? (
+        <div className="connecting-state">
+          <Loader2 size={18} className="spin" />
+          <span>正在连接本地 Droid CLI...</span>
+        </div>
+      ) : (
+        <main className="droid-main">
+          <MessageList
+            items={state.items}
+            workingState={state.workingState}
+            pendingPermissions={state.pendingPermissions}
+            onOpenFile={(filePath, line) =>
+              vscode.postMessage({ type: 'openFile', filePath, line })
+            }
+            onOpenDiff={(filePath) =>
+              vscode.postMessage({ type: 'openDiff', filePath })
+            }
+            onRespondPermission={(rpcId, decision) =>
+              vscode.postMessage({ type: 'respondPermission', rpcId, decision })
+            }
+            onQuickPrompt={handleSend}
+          />
+        </main>
+      )}
+
+      <Composer
+        disabled={state.connectionState !== 'ready'}
+        isBusy={isBusy}
+        settings={state.settings}
+        availableModels={state.availableModels}
+        activeEditor={state.activeEditor}
+        attachments={attachments}
+        queuedMessages={state.queuedMessages}
+        onSend={handleSend}
+        onInterrupt={() => vscode.postMessage({ type: 'interrupt' })}
+        onPickFiles={() => vscode.postMessage({ type: 'pickFiles' })}
+        onAttachActiveFile={handleAttachActiveFile}
+        onRemoveAttachment={(id) =>
+          setAttachments((prev) => prev.filter((a) => a.id !== id))
+        }
+        onUpdateSettings={(patch) =>
+          vscode.postMessage({ type: 'updateSettings', patch })
+        }
+        inputRef={inputRef}
+      />
+    </div>
+  );
+};

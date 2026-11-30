@@ -1,0 +1,1046 @@
+:root {
+  --droid-border: var(--vscode-panel-border, rgba(128, 128, 128, 0.22));
+  --droid-muted: var(--vscode-descriptionForeground, #71717a);
+  --droid-surface: var(--vscode-editor-background, #ffffff);
+  --droid-surface-subtle: var(--vscode-sideBar-background, #f7f7f8);
+  --droid-bubble-bg: var(--vscode-textBlockQuote-background, rgba(128, 128, 128, 0.12));
+  --droid-hover: var(--vscode-list-hoverBackground, rgba(128, 128, 128, 0.1));
+  --droid-accent: var(--vscode-button-background, #0e639c);
+  --droid-accent-fg: var(--vscode-button-foreground, #ffffff);
+  --droid-danger: var(--vscode-errorForeground, #ef4444);
+  --droid-radius: 10px;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: var(--vscode-sideBar-background);
+  color: var(--vscode-foreground);
+  font-family: var(--vscode-font-family);
+  font-size: var(--vscode-font-size, 13px);
+  line-height: 1.55;
+}
+
+.droid-root {
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+  width: 100%;
+}
+
+/* Header */
+.droid-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--droid-border);
+  flex-shrink: 0;
+  min-height: 38px;
+}
+
+.droid-header-left {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  flex: 1;
+}
+
+.droid-header-title {
+  font-weight: 600;
+  font-size: 12.5px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.droid-header-right {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.header-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--vscode-foreground);
+  cursor: pointer;
+}
+
+.header-icon-btn:hover {
+  background: var(--droid-hover);
+}
+
+.header-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 11px;
+  color: var(--droid-muted);
+  background: var(--droid-bubble-bg);
+}
+
+/* Error / Connecting */
+.error-banner {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  background: rgba(239, 68, 68, 0.12);
+  color: var(--droid-danger);
+  border-bottom: 1px solid rgba(239, 68, 68, 0.25);
+  font-size: 12px;
+}
+
+.error-banner-text {
+  flex: 1;
+  word-break: break-word;
+}
+
+.retry-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 8px;
+  border-radius: 6px;
+  border: 1px solid currentColor;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  font-size: 11.5px;
+}
+
+.connecting-state {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  color: var(--droid-muted);
+  font-size: 12.5px;
+}
+
+/* Main timeline */
+.droid-main {
+  flex: 1;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding: 12px 14px 8px;
+}
+
+.message-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+/* Welcome empty state */
+.welcome-empty {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  padding: 24px 16px;
+  gap: 8px;
+}
+
+.welcome-badge {
+  width: 38px;
+  height: 38px;
+  border-radius: 10px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--droid-bubble-bg);
+  color: var(--vscode-foreground);
+  margin-bottom: 4px;
+}
+
+.welcome-empty h3 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.welcome-empty p {
+  margin: 0 0 10px;
+  max-width: 280px;
+  color: var(--droid-muted);
+  font-size: 12.5px;
+}
+
+.quick-prompts {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: 100%;
+  max-width: 280px;
+}
+
+.quick-prompt-btn {
+  padding: 7px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--droid-border);
+  background: var(--droid-surface);
+  color: var(--vscode-foreground);
+  text-align: left;
+  font-size: 12px;
+  cursor: pointer;
+  transition: background 0.15s ease;
+}
+
+.quick-prompt-btn:hover {
+  background: var(--droid-hover);
+}
+
+/* User bubble - right aligned like Codex */
+.msg-user-row {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.msg-user-bubble {
+  max-width: 88%;
+  padding: 8px 12px;
+  border-radius: 12px;
+  background: var(--droid-bubble-bg);
+  color: var(--vscode-foreground);
+  white-space: pre-wrap;
+  word-break: break-word;
+  font-size: 13px;
+}
+
+/* Assistant prose */
+.msg-assistant-row {
+  display: block;
+  width: 100%;
+}
+
+.md-body {
+  font-size: 13px;
+  line-height: 1.6;
+  word-break: break-word;
+}
+
+.md-body p {
+  margin: 0 0 8px;
+}
+
+.md-body p:last-child {
+  margin-bottom: 0;
+}
+
+.md-body h1,
+.md-body h2,
+.md-body h3,
+.md-body h4 {
+  margin: 12px 0 6px;
+  font-weight: 600;
+  line-height: 1.35;
+}
+
+.md-body h1 { font-size: 15px; }
+.md-body h2 { font-size: 14px; }
+.md-body h3 { font-size: 13.5px; }
+
+.md-body ul,
+.md-body ol {
+  margin: 4px 0 8px;
+  padding-left: 20px;
+}
+
+.md-body li {
+  margin: 2px 0;
+}
+
+.md-body code {
+  font-family: var(--vscode-editor-font-family, monospace);
+  font-size: 0.9em;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--droid-bubble-bg);
+  cursor: pointer;
+}
+
+.md-code-block {
+  margin: 8px 0;
+  border: 1px solid var(--droid-border);
+  border-radius: 8px;
+  overflow: hidden;
+  background: var(--vscode-editor-background);
+}
+
+.md-code-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 4px 10px;
+  font-size: 11px;
+  color: var(--droid-muted);
+  border-bottom: 1px solid var(--droid-border);
+  background: var(--droid-surface-subtle);
+}
+
+.md-copy-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  border: none;
+  background: transparent;
+  color: var(--droid-muted);
+  cursor: pointer;
+  font-size: 11px;
+  padding: 2px 4px;
+  border-radius: 4px;
+}
+
+.md-copy-btn:hover {
+  color: var(--vscode-foreground);
+  background: var(--droid-hover);
+}
+
+.md-code-block pre {
+  margin: 0;
+  padding: 10px;
+  overflow-x: auto;
+}
+
+.md-code-block pre code {
+  padding: 0;
+  background: transparent;
+  cursor: text;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.streaming-cursor {
+  display: inline-block;
+  width: 6px;
+  height: 14px;
+  margin-left: 2px;
+  vertical-align: text-bottom;
+  background: var(--vscode-foreground);
+  opacity: 0.7;
+  animation: blink 1s steps(2, start) infinite;
+}
+
+/* Tool Activity Groups - Codex-style compact rows */
+.tool-group {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.tool-group-header {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  padding: 3px 4px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--droid-muted);
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.tool-group-header:hover {
+  background: var(--droid-hover);
+  color: var(--vscode-foreground);
+}
+
+.tool-group-icon {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+}
+
+.tool-group-title {
+  flex: 1;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.tool-group-chevron {
+  display: inline-flex;
+  opacity: 0.7;
+}
+
+.tool-group-list {
+  margin-left: 8px;
+  padding-left: 10px;
+  border-left: 1.5px solid var(--droid-border);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.tool-item {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.tool-item-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  cursor: pointer;
+  padding: 2px 4px;
+  border-radius: 5px;
+}
+
+.tool-item-row:hover {
+  background: var(--droid-hover);
+}
+
+.tool-item-name {
+  font-weight: 600;
+  font-size: 11.5px;
+  color: var(--vscode-foreground);
+  flex-shrink: 0;
+}
+
+.tool-item-summary {
+  flex: 1;
+  color: var(--droid-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.tool-item-actions {
+  display: inline-flex;
+  gap: 2px;
+}
+
+.icon-mini-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--droid-muted);
+  cursor: pointer;
+}
+
+.icon-mini-btn:hover {
+  background: var(--droid-hover);
+  color: var(--vscode-foreground);
+}
+
+.tool-item-detail {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.tool-pre {
+  margin: 0;
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: var(--vscode-editor-background);
+  border: 1px solid var(--droid-border);
+  font-family: var(--vscode-editor-font-family, monospace);
+  font-size: 11.5px;
+  line-height: 1.45;
+  overflow-x: auto;
+  max-height: 180px;
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+
+.tool-output.is-error {
+  border-color: rgba(239, 68, 68, 0.35);
+  color: var(--droid-danger);
+}
+
+.tool-icon-error {
+  color: var(--droid-danger);
+}
+
+/* Notices (compaction, info, etc.) */
+.msg-notice {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--droid-muted);
+  padding: 2px 4px;
+}
+
+.msg-notice.tone-error {
+  color: var(--droid-danger);
+}
+
+/* Working indicator */
+.working-status-row {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--droid-muted);
+  font-size: 12px;
+  padding: 4px 2px;
+}
+
+/* Permission Card */
+.permission-card {
+  border: 1px solid rgba(245, 158, 11, 0.45);
+  background: rgba(245, 158, 11, 0.08);
+  border-radius: var(--droid-radius);
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.permission-header {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 600;
+  font-size: 12.5px;
+}
+
+.permission-icon {
+  color: #f59e0b;
+  flex-shrink: 0;
+}
+
+.permission-detail {
+  margin: 0;
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: var(--vscode-editor-background);
+  font-family: var(--vscode-editor-font-family, monospace);
+  font-size: 11.5px;
+  white-space: pre-wrap;
+  word-break: break-all;
+  max-height: 120px;
+  overflow-y: auto;
+}
+
+.permission-actions {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.perm-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 10px;
+  border-radius: 6px;
+  font-size: 12px;
+  cursor: pointer;
+  border: 1px solid var(--droid-border);
+  background: var(--droid-surface);
+  color: var(--vscode-foreground);
+}
+
+.perm-allow {
+  background: var(--droid-accent);
+  color: var(--droid-accent-fg);
+  border-color: transparent;
+}
+
+.perm-deny:hover {
+  border-color: var(--droid-danger);
+  color: var(--droid-danger);
+}
+
+/* Session List */
+.session-list-view {
+  flex: 1;
+  overflow-y: auto;
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.primary-full-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  width: 100%;
+  padding: 7px 12px;
+  border-radius: 8px;
+  border: none;
+  background: var(--droid-accent);
+  color: var(--droid-accent-fg);
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.empty-sessions {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  color: var(--droid-muted);
+  gap: 8px;
+  font-size: 12.5px;
+}
+
+.session-list-items {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.session-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  cursor: pointer;
+  border: 1px solid transparent;
+}
+
+.session-row:hover {
+  background: var(--droid-hover);
+}
+
+.session-row.is-active {
+  background: var(--droid-bubble-bg);
+  border-color: var(--droid-border);
+}
+
+.session-row-main {
+  flex: 1;
+  min-width: 0;
+}
+
+.session-row-title {
+  font-weight: 500;
+  font-size: 12.5px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.session-row-preview {
+  font-size: 11.5px;
+  color: var(--droid-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.session-row-meta {
+  font-size: 11px;
+  color: var(--droid-muted);
+  margin-top: 2px;
+}
+
+.session-delete-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--droid-muted);
+  cursor: pointer;
+  opacity: 0.6;
+}
+
+.session-delete-btn:hover {
+  opacity: 1;
+  color: var(--droid-danger);
+  background: var(--droid-hover);
+}
+
+/* Composer */
+.composer-container {
+  padding: 6px 10px 10px;
+  border-top: 1px solid var(--droid-border);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  flex-shrink: 0;
+  background: var(--vscode-sideBar-background);
+}
+
+.queued-banner {
+  font-size: 11.5px;
+  color: var(--droid-muted);
+  padding: 4px 8px;
+  border-radius: 6px;
+  background: var(--droid-bubble-bg);
+}
+
+.composer-context-bar {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+
+.local-mode-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11.5px;
+  color: var(--droid-muted);
+  padding: 2px 4px;
+}
+
+.context-suggest-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  border: 1px dashed var(--droid-border);
+  background: transparent;
+  color: var(--droid-muted);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.context-suggest-chip:hover {
+  color: var(--vscode-foreground);
+  border-style: solid;
+}
+
+.context-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 6px;
+  border-radius: 999px;
+  background: var(--droid-bubble-bg);
+  font-size: 11px;
+  max-width: 180px;
+}
+
+.context-chip-label {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.context-chip-remove {
+  display: inline-flex;
+  border: none;
+  background: transparent;
+  color: var(--droid-muted);
+  cursor: pointer;
+  padding: 0;
+}
+
+.composer-box {
+  border: 1px solid var(--droid-border);
+  border-radius: var(--droid-radius);
+  background: var(--vscode-input-background);
+  padding: 8px 8px 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.composer-box:focus-within {
+  border-color: var(--vscode-focusBorder, var(--droid-accent));
+}
+
+.composer-textarea {
+  width: 100%;
+  border: none;
+  outline: none;
+  resize: none;
+  background: transparent;
+  color: var(--vscode-input-foreground, var(--vscode-foreground));
+  font-family: inherit;
+  font-size: 13px;
+  line-height: 1.45;
+  max-height: 160px;
+}
+
+.composer-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.composer-controls {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.toolbar-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--droid-muted);
+  cursor: pointer;
+}
+
+.toolbar-icon-btn:hover:not(:disabled) {
+  background: var(--droid-hover);
+  color: var(--vscode-foreground);
+}
+
+.toolbar-select-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 2px 5px;
+  border-radius: 6px;
+  color: var(--droid-muted);
+  background: transparent;
+  font-size: 11px;
+}
+
+.toolbar-select-wrap:hover {
+  background: var(--droid-hover);
+  color: var(--vscode-foreground);
+}
+
+.toolbar-select {
+  border: none;
+  outline: none;
+  background: transparent;
+  color: inherit;
+  font-size: 11px;
+  font-family: inherit;
+  cursor: pointer;
+  max-width: 115px;
+}
+
+.toolbar-select option {
+  background: var(--vscode-dropdown-background, #1e1e1e);
+  color: var(--vscode-dropdown-foreground, #ffffff);
+}
+
+.composer-submit {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+}
+
+.send-btn,
+.stop-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 7px;
+  border: none;
+  cursor: pointer;
+}
+
+.send-btn {
+  background: var(--droid-accent);
+  color: var(--droid-accent-fg);
+}
+
+.send-btn:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+.stop-btn {
+  background: rgba(239, 68, 68, 0.16);
+  color: var(--droid-danger);
+}
+
+.stop-btn:hover {
+  background: rgba(239, 68, 68, 0.28);
+}
+
+@keyframes spin {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+
+.spin {
+  animation: spin 1s linear infinite;
+}
+
+@keyframes blink {
+  to { visibility: hidden; }
+}
+
+/* Codex-style History Popover */
+.droid-header-anchor {
+  position: relative;
+  flex-shrink: 0;
+}
+
+.header-icon-btn.is-active {
+  background: var(--droid-bubble-bg);
+}
+
+.history-popover {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 10px;
+  right: 10px;
+  z-index: 50;
+  background: var(--vscode-editor-background, #ffffff);
+  border: 1px solid var(--droid-border);
+  border-radius: 12px;
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.16);
+  display: flex;
+  flex-direction: column;
+  max-height: min(420px, 68vh);
+  overflow: hidden;
+}
+
+.history-search-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--droid-border);
+}
+
+.history-search-icon {
+  color: var(--droid-muted);
+  flex-shrink: 0;
+}
+
+.history-search-input {
+  flex: 1;
+  border: none;
+  outline: none;
+  background: transparent;
+  color: var(--vscode-foreground);
+  font-family: inherit;
+  font-size: 13px;
+}
+
+.history-search-input::placeholder {
+  color: var(--droid-muted);
+}
+
+.history-list {
+  overflow-y: auto;
+  padding: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.history-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 28px 12px;
+  color: var(--droid-muted);
+  font-size: 12.5px;
+}
+
+.history-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  cursor: pointer;
+}
+
+.history-item:hover {
+  background: var(--droid-hover);
+}
+
+.history-item.is-active {
+  background: var(--droid-bubble-bg);
+}
+
+.history-item-title {
+  flex: 1;
+  min-width: 0;
+  font-size: 13px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.history-item-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.history-item-time {
+  font-size: 12px;
+  color: var(--droid-muted);
+  white-space: nowrap;
+}
+
+.history-item-delete {
+  display: none;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--droid-muted);
+  cursor: pointer;
+}
+
+.history-item:hover .history-item-delete {
+  display: inline-flex;
+}
+
+.history-item-delete:hover {
+  color: var(--droid-danger);
+  background: var(--droid-hover);
+}

@@ -1,0 +1,143 @@
+{
+  "name": "droid-sidebar",
+  "displayName": "Droid Sidebar",
+  "description": "Codex-style native sidebar chat UI for Factory Droid CLI (unofficial).",
+  "version": "0.1.0",
+  "publisher": "wangboy91",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/wangboy91/vscode-ext.git",
+    "directory": "extensions/droid-sidebar"
+  },
+  "icon": "media/icon.png",
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "categories": [
+    "AI",
+    "Chat",
+    "Programming Languages",
+    "Other"
+  ],
+  "keywords": [
+    "droid",
+    "factory",
+    "ai",
+    "agent",
+    "codex",
+    "chat",
+    "sidebar",
+    "coding-assistant"
+  ],
+  "main": "./dist/extension.js",
+  "activationEvents": [
+    "onView:droidSidebar.chatView"
+  ],
+  "contributes": {
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "droidSidebar",
+          "title": "Droid",
+          "icon": "media/droid-icon.svg"
+        }
+      ]
+    },
+    "views": {
+      "droidSidebar": [
+        {
+          "type": "webview",
+          "id": "droidSidebar.chatView",
+          "name": "Droid",
+          "contextualTitle": "Droid"
+        }
+      ]
+    },
+    "commands": [
+      {
+        "command": "droidSidebar.open",
+        "title": "Droid: Open Sidebar"
+      },
+      {
+        "command": "droidSidebar.newSession",
+        "title": "Droid: New Session",
+        "icon": "$(add)"
+      },
+      {
+        "command": "droidSidebar.sendSelection",
+        "title": "Droid: Add Selection to Chat"
+      },
+      {
+        "command": "droidSidebar.restart",
+        "title": "Droid: Restart Droid Process",
+        "icon": "$(refresh)"
+      }
+    ],
+    "menus": {
+      "view/title": [],
+      "editor/context": [
+        {
+          "command": "droidSidebar.sendSelection",
+          "when": "editorHasSelection",
+          "group": "navigation@100"
+        }
+      ]
+    },
+    "keybindings": [
+      {
+        "command": "droidSidebar.sendSelection",
+        "key": "ctrl+alt+l",
+        "mac": "cmd+alt+l",
+        "when": "editorTextFocus && editorHasSelection"
+      }
+    ],
+    "configuration": {
+      "title": "Droid Sidebar",
+      "properties": {
+        "droidSidebar.executablePath": {
+          "type": "string",
+          "default": "droid",
+          "description": "Path to the Factory Droid CLI executable (default: 'droid', resolved from PATH)."
+        },
+        "droidSidebar.defaultAutonomyLevel": {
+          "type": "string",
+          "enum": [
+            "off",
+            "low",
+            "medium",
+            "high"
+          ],
+          "default": "high",
+          "description": "Default autonomy level for new Droid sessions."
+        },
+        "droidSidebar.includeActiveFileContext": {
+          "type": "boolean",
+          "default": true,
+          "description": "Show a quick-attach chip for the currently active editor file."
+        }
+      }
+    }
+  },
+  "scripts": {
+    "build": "node esbuild.mjs",
+    "watch": "node esbuild.mjs --watch",
+    "typecheck": "tsc --noEmit",
+    "package": "vsce package"
+  },
+  "dependencies": {
+    "lucide-react": "^0.469.0",
+    "marked": "^15.0.6",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "@types/react": "^18.3.12",
+    "@types/react-dom": "^18.3.1",
+    "@types/vscode": "^1.85.0",
+    "@vscode/vsce": "^3.2.1",
+    "esbuild": "^0.24.2",
+    "typescript": "^5.7.2"
+  }
+}
