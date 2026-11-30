@@ -587,6 +587,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
         this.workingState = String(n.newState || 'idle');
         if (this.workingState === 'idle') {
           this.finalizeStreamingMessages();
+          this.finalizeRunningTools('completed');
           this.persistCurrentTimeline();
         }
         break;
@@ -640,7 +641,17 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
         if (role === 'user') {
           const text = extractTextFromContent(msg.content);
           const images = extractImagesFromContent(msg.content);
-          if ((text || images.length > 0) && !this.items.some((i) => i.id === id)) {
+          if (msg.systemNotice === true && text) {
+            if (!this.items.some((i) => i.id === id)) {
+              this.items.push({
+                kind: 'notice',
+                id,
+                text,
+                tone: 'warning',
+                createdAt,
+              });
+            }
+          } else if ((text || images.length > 0) && !this.items.some((i) => i.id === id)) {
             this.items.push({
               kind: 'user',
               id,
@@ -757,6 +768,8 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
 
       case 'agent_turn_completed': {
         this.finalizeStreamingMessages();
+        const reason = String(n.reason || 'completed');
+        this.finalizeRunningTools(reason === 'completed' ? 'completed' : 'error');
         const usage = (n.cumulativeTokenUsage || n.tokenUsage) as DroidTokenUsage | undefined;
         if (usage) {
           this.tokenUsage = usage;
@@ -766,6 +779,9 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
       }
 
       case 'error': {
+        this.finalizeStreamingMessages();
+        this.finalizeRunningTools('error');
+        this.workingState = 'idle';
         const errMsg =
           typeof n.message === 'string'
             ? n.message
@@ -779,6 +795,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
           tone: 'error',
           createdAt: Date.now(),
         });
+        this.persistCurrentTimeline();
         break;
       }
     }
@@ -951,6 +968,17 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
     for (const item of this.items) {
       if (item.kind === 'assistant' && item.isStreaming) {
         item.isStreaming = false;
+      }
+    }
+  }
+
+  private finalizeRunningTools(finalStatus: 'completed' | 'error'): void {
+    for (const item of this.items) {
+      if (item.kind === 'tool' && item.status === 'running') {
+        item.status = finalStatus;
+        if (finalStatus === 'error' && !item.output) {
+          item.output = '执行已中断（上游连接中断或超时）';
+        }
       }
     }
   }

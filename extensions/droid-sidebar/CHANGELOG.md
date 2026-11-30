@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.6
+
+- Fixed stuck spinning tool items (e.g. `正在运行: Script`) when an upstream model connection error or timeout interrupts a turn; running tool items are now cleanly finalized on error or idle.
+- Rendered Droid `systemNotice` messages (such as model timeout notices) as warning banners instead of user message bubbles.
+
 ## 0.1.5
 
 - Updated autonomy level selector labels to clearly describe each mode (`手动审批 · 每次询问`, `Auto (低) · 仅自动改文件`, `Auto (中) · 常规命令自动`, `Auto (高) · 允许所有命令`).

@@ -268,7 +268,15 @@ export function loadLocalDroidSessionTimeline(sessionId: string): {
           }
         }
       }
-      if ((text && !text.startsWith('<system-reminder>')) || images.length > 0) {
+      if (msg.systemNotice === true && text) {
+        items.push({
+          kind: 'notice',
+          id,
+          text,
+          tone: 'warning',
+          createdAt,
+        });
+      } else if ((text && !text.startsWith('<system-reminder>')) || images.length > 0) {
         items.push({
           kind: 'user',
           id,
