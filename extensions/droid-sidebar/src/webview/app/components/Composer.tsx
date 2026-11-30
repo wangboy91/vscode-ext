@@ -45,10 +45,10 @@ interface Props {
 }
 
 const AUTONOMY_LABELS: Record<string, string> = {
-  off: '只读模式',
-  low: 'Auto (低)',
-  medium: 'Auto (中)',
-  high: 'Auto (高)',
+  off: '手动审批 · 每次询问',
+  low: 'Auto (低) · 仅自动改文件',
+  medium: 'Auto (中) · 常规命令自动',
+  high: 'Auto (高) · 允许所有命令',
 };
 
 const REASONING_LABELS: Record<string, string> = {

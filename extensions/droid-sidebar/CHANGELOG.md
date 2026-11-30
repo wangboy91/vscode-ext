@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.5
+
+- Updated autonomy level selector labels to clearly describe each mode (`手动审批 · 每次询问`, `Auto (低) · 仅自动改文件`, `Auto (中) · 常规命令自动`, `Auto (高) · 允许所有命令`).
+- Fixed `off` autonomy mode to send `autonomyMode: "normal"` and `interactionMode: "normal"` so manual approval prompts always trigger reliably.
+
 ## 0.1.4
 
 - Fixed `droid.request_permission` protocol handling: now renders Droid's native `params.options` dynamically and responds with the exact `selectedOption` value (`proceed_once`, `proceed_always`, `cancel`, etc.) required by Factory Droid CLI.

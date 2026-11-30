@@ -384,7 +384,8 @@ export class DroidClient extends EventEmitter {
     if (patch.autonomyLevel !== undefined) {
       params.autonomyLevel = patch.autonomyLevel;
       params.autonomyMode =
-        patch.autonomyLevel === 'off' ? 'off' : `auto-${patch.autonomyLevel}`;
+        patch.autonomyLevel === 'off' ? 'normal' : `auto-${patch.autonomyLevel}`;
+      params.interactionMode = patch.autonomyLevel === 'off' ? 'normal' : 'auto';
     }
     await this.sendRequest('droid.update_session_settings', params);
   }
