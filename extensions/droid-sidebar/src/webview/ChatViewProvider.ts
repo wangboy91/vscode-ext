@@ -415,12 +415,8 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
         const idx = this.pendingPermissions.findIndex((p) => p.rpcId === msg.rpcId);
         if (idx >= 0) {
           const [req] = this.pendingPermissions.splice(idx, 1);
-          const approved = msg.decision === 'allow' || msg.decision === 'allow_always';
           this.client?.sendResponse(req.rpcId, {
-            approved,
-            decision: msg.decision,
-            selectedOption: msg.decision,
-            alwaysAllow: msg.decision === 'allow_always',
+            selectedOption: msg.selectedOption,
           });
           this.pushStateNow();
         }
@@ -795,27 +791,119 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
     method: string;
     params: Record<string, unknown>;
   }): void {
-    const toolName = String(
-      req.params.toolName || req.params.tool || req.method || 'Tool'
-    );
-    const title = String(req.params.title || req.params.summary || `请求执行 ${toolName}`);
+    // Extract human-readable tool name, title, and command/details from params.toolUses
+    const toolUses = Array.isArray(req.params.toolUses)
+      ? (req.params.toolUses as Array<Record<string, unknown>>)
+      : [];
+
+    let toolName = String(req.params.toolName || req.params.tool || 'Tool');
+    let title = String(req.params.title || req.params.summary || '');
+    const detailLines: string[] = [];
+
+    if (toolUses.length > 0) {
+      const first = toolUses[0];
+      const toolUse = (first.toolUse as Record<string, unknown> | undefined) || {};
+      const details = (first.details as Record<string, unknown> | undefined) || {};
+      const calls = Array.isArray(details.calls)
+        ? (details.calls as Array<Record<string, unknown>>)
+        : [];
+
+      if (calls.length > 0) {
+        const call0 = calls[0];
+        toolName = String(call0.toolName || toolUse.name || toolName);
+        const toolInput = (call0.toolInput as Record<string, unknown> | undefined) || {};
+        const conf = (call0.confirmation as Record<string, unknown> | undefined) || {};
+        const impact = conf.impactLevel || details.impactLevel;
+        const summary = typeof toolInput.summary === 'string' ? toolInput.summary : '';
+        if (!title) {
+          title = summary
+            ? `${toolName}: ${summary}${impact ? ` (${impact} 风险)` : ''}`
+            : `请求执行 ${toolName}${impact ? ` (${impact} 风险)` : ''}`;
+        }
+        for (const c of calls) {
+          const ci = (c.toolInput as Record<string, unknown> | undefined) || {};
+          const cc = (c.confirmation as Record<string, unknown> | undefined) || {};
+          const cmd =
+            typeof cc.fullCommand === 'string'
+              ? cc.fullCommand
+              : typeof ci.command === 'string'
+                ? ci.command
+                : '';
+          if (cmd) {
+            detailLines.push(`$ ${cmd}`);
+          } else if (typeof ci.file_path === 'string' || typeof ci.path === 'string') {
+            detailLines.push(`${c.toolName || 'Tool'}: ${ci.file_path || ci.path}`);
+          }
+        }
+      } else {
+        toolName = String(toolUse.name || toolName);
+        const input = (toolUse.input as Record<string, unknown> | undefined) || {};
+        if (!title) {
+          title = `请求执行 ${toolName}`;
+        }
+        if (typeof input.command === 'string') {
+          detailLines.push(`$ ${input.command}`);
+        } else if (typeof input.script === 'string') {
+          detailLines.push(input.script);
+        } else if (Object.keys(input).length > 0) {
+          detailLines.push(JSON.stringify(input, null, 2));
+        }
+      }
+    }
+
+    if (!title) {
+      title = `请求执行 ${toolName}`;
+    }
+
     const detail =
-      typeof req.params.command === 'string'
-        ? req.params.command
-        : typeof req.params.description === 'string'
-          ? req.params.description
-          : JSON.stringify(req.params, null, 2);
+      detailLines.length > 0
+        ? detailLines.join('\n')
+        : typeof req.params.command === 'string'
+          ? `$ ${req.params.command}`
+          : typeof req.params.description === 'string'
+            ? req.params.description
+            : JSON.stringify(req.params, null, 2);
+
+    // Use Droid's native options verbatim so selectedOption always matches protocol
+    const rawOptions = Array.isArray(req.params.options)
+      ? (req.params.options as Array<Record<string, unknown>>)
+      : [];
+
+    const options: PermissionRequestItem['options'] =
+      rawOptions.length > 0
+        ? rawOptions
+            .filter((o) => typeof o.value === 'string' && o.value.length > 0)
+            .map((o) => {
+              const value = String(o.value);
+              const rawLabel = typeof o.label === 'string' ? o.label : value;
+              const label =
+                value === 'proceed_once'
+                  ? '允许一次'
+                  : value === 'cancel'
+                    ? '拒绝 / 取消'
+                    : value === 'proceed_always'
+                      ? `始终允许 (${rawLabel.replace(/^Yes,\s*/i, '')})`
+                      : rawLabel;
+              const tone: 'primary' | 'secondary' | 'danger' =
+                value === 'proceed_once'
+                  ? 'primary'
+                  : value === 'cancel'
+                    ? 'danger'
+                    : 'secondary';
+              return { value, label, tone };
+            })
+        : [
+            { value: 'proceed_once', label: '允许一次', tone: 'primary' },
+            { value: 'proceed_always', label: '始终允许', tone: 'secondary' },
+            { value: 'cancel', label: '拒绝 / 取消', tone: 'danger' },
+          ];
 
     this.pendingPermissions.push({
       rpcId: req.id,
       toolName,
       title,
       detail,
-      options: [
-        { id: 'allow', label: '允许', decision: 'allow' },
-        { id: 'allow_always', label: '始终允许', decision: 'allow_always' },
-        { id: 'deny', label: '拒绝', decision: 'deny' },
-      ],
+      options,
       rawParams: req.params,
     });
 

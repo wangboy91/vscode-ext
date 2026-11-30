@@ -99,9 +99,9 @@ export interface PermissionRequestItem {
   title: string;
   detail: string;
   options: Array<{
-    id: string;
+    value: string;
     label: string;
-    decision: 'allow' | 'allow_always' | 'deny';
+    tone: 'primary' | 'secondary' | 'danger';
   }>;
   rawParams: Record<string, unknown>;
 }
@@ -158,7 +158,7 @@ export type WebviewToExtensionMessage =
   | { type: 'loadSession'; sessionId: string }
   | { type: 'deleteSession'; sessionId: string }
   | { type: 'updateSettings'; patch: { modelId?: string; reasoningEffort?: string; autonomyLevel?: string } }
-  | { type: 'respondPermission'; rpcId: string; decision: 'allow' | 'allow_always' | 'deny' }
+  | { type: 'respondPermission'; rpcId: string; selectedOption: string }
   | { type: 'openFile'; filePath: string; line?: number }
   | { type: 'openDiff'; filePath: string }
   | { type: 'pickFiles' }

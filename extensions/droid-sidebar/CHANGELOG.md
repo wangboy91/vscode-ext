@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.4
+
+- Fixed `droid.request_permission` protocol handling: now renders Droid's native `params.options` dynamically and responds with the exact `selectedOption` value (`proceed_once`, `proceed_always`, `cancel`, etc.) required by Factory Droid CLI.
+- Improved permission approval card to display the extracted command/tool summary and risk level cleanly instead of raw JSON.
+
 ## 0.1.3
 
 - Enhanced macOS & Linux Droid CLI discovery: probes interactive login shells (`zsh`/`bash`/`sh` `-ilc` and `-lc`) to pick up `~/.zshrc` / `~/.bashrc` / nvm / fnm / Homebrew / Linuxbrew / Volta / Mise / asdf paths, and injects the resolved binary directory into child `PATH`.

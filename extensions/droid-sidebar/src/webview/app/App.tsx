@@ -178,8 +178,8 @@ export const App: React.FC = () => {
             onOpenDiff={(filePath) =>
               vscode.postMessage({ type: 'openDiff', filePath })
             }
-            onRespondPermission={(rpcId, decision) =>
-              vscode.postMessage({ type: 'respondPermission', rpcId, decision })
+            onRespondPermission={(rpcId, selectedOption) =>
+              vscode.postMessage({ type: 'respondPermission', rpcId, selectedOption })
             }
             onQuickPrompt={handleSend}
           />

@@ -11,7 +11,7 @@ interface Props {
   pendingPermissions: PermissionRequestItem[];
   onOpenFile: (filePath: string, line?: number) => void;
   onOpenDiff: (filePath: string) => void;
-  onRespondPermission: (rpcId: string, decision: 'allow' | 'allow_always' | 'deny') => void;
+  onRespondPermission: (rpcId: string, selectedOption: string) => void;
   onQuickPrompt: (prompt: string) => void;
 }
 
@@ -25,6 +25,8 @@ function getWorkingLabel(state: string): string | null {
       return '正在思考...';
     case 'executing_tool':
       return '正在执行工具...';
+    case 'waiting_for_tool_confirmation':
+      return '等待你的权限批准...';
     case 'streaming_assistant_message':
       return '正在生成回复...';
     case 'compacting':
