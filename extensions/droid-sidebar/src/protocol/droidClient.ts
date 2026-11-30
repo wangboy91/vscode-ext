@@ -1,4 +1,4 @@
-import { ChildProcessWithoutNullStreams, spawn } from 'node:child_process';
+import { ChildProcessWithoutNullStreams, execFileSync, spawn } from 'node:child_process';
 import { EventEmitter } from 'node:events';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
@@ -33,38 +33,86 @@ export class DroidClient extends EventEmitter {
   }
 
   private resolveExecutable(): string {
-    const configured = (this.executablePath || 'droid').trim();
-    if (configured !== 'droid') {
-      return configured;
+    const raw = (this.executablePath || 'droid').trim();
+    const home = os.homedir();
+
+    // Expand leading ~ for user-configured paths
+    if (raw !== 'droid') {
+      if (raw.startsWith('~/') || raw.startsWith('~\\')) {
+        return path.join(home, raw.slice(2));
+      }
+      return raw;
     }
 
+    const candidates: string[] = [];
     if (process.platform === 'win32') {
-      const home = os.homedir();
-      const candidates = [
+      const appData = process.env.APPDATA || path.join(home, 'AppData', 'Roaming');
+      const localAppData = process.env.LOCALAPPDATA || path.join(home, 'AppData', 'Local');
+      candidates.push(
         path.join(home, 'bin', 'droid.exe'),
         path.join(home, '.local', 'bin', 'droid.exe'),
-        path.join(home, 'AppData', 'Local', 'Programs', 'droid', 'droid.exe'),
-      ];
-      for (const candidate of candidates) {
-        if (fs.existsSync(candidate)) {
-          return candidate;
-        }
-      }
+        path.join(home, '.factory', 'bin', 'droid.exe'),
+        path.join(home, '.bun', 'bin', 'droid.exe'),
+        path.join(home, 'scoop', 'shims', 'droid.exe'),
+        path.join(localAppData, 'Programs', 'droid', 'droid.exe'),
+        path.join(localAppData, 'Microsoft', 'WinGet', 'Links', 'droid.exe'),
+        path.join(appData, 'npm', 'droid.cmd'),
+        path.join(home, 'bin', 'droid.cmd')
+      );
     } else {
-      const home = os.homedir();
-      const candidates = [
+      candidates.push(
         path.join(home, '.local', 'bin', 'droid'),
         path.join(home, 'bin', 'droid'),
+        path.join(home, '.factory', 'bin', 'droid'),
+        path.join(home, '.bun', 'bin', 'droid'),
+        '/opt/homebrew/bin/droid',
         '/usr/local/bin/droid',
-      ];
-      for (const candidate of candidates) {
-        if (fs.existsSync(candidate)) {
-          return candidate;
-        }
+        '/usr/bin/droid'
+      );
+    }
+
+    for (const candidate of candidates) {
+      if (fs.existsSync(candidate)) {
+        return candidate;
       }
     }
 
-    return configured;
+    // Dynamic lookup via system PATH / login shell (handles nvm, homebrew, custom PATHs)
+    try {
+      if (process.platform === 'win32') {
+        const out = execFileSync('where.exe', ['droid'], {
+          encoding: 'utf8',
+          timeout: 2500,
+          windowsHide: true,
+        });
+        const lines = out
+          .split(/\r?\n/)
+          .map((l) => l.trim())
+          .filter(Boolean);
+        // Prefer .exe over .cmd/.bat
+        const preferred =
+          lines.find((l) => l.toLowerCase().endsWith('.exe')) ||
+          lines.find((l) => l.toLowerCase().endsWith('.cmd')) ||
+          lines[0];
+        if (preferred && fs.existsSync(preferred)) {
+          return preferred;
+        }
+      } else {
+        const shell = process.env.SHELL || '/bin/sh';
+        const out = execFileSync(shell, ['-lc', 'command -v droid'], {
+          encoding: 'utf8',
+          timeout: 2500,
+        }).trim();
+        const found = out.split(/\r?\n/).pop()?.trim();
+        if (found && fs.existsSync(found)) {
+          return found;
+        }
+      }
+    } catch {
+      // Fall through to bare 'droid'
+    }
+
+    return raw;
   }
 
   public isRunning(): boolean {
@@ -92,6 +140,9 @@ export class DroidClient extends EventEmitter {
       'stream-jsonrpc',
     ];
 
+    const needsShell =
+      process.platform === 'win32' && /\.(cmd|bat)$/i.test(exe);
+
     const proc = spawn(exe, args, {
       cwd,
       stdio: ['pipe', 'pipe', 'pipe'],
@@ -99,6 +150,7 @@ export class DroidClient extends EventEmitter {
         ...process.env,
         FORCE_COLOR: '0',
       },
+      shell: needsShell,
       windowsHide: true,
     });
 

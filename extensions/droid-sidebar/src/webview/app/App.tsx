@@ -146,6 +146,13 @@ export const App: React.FC = () => {
           <button
             type="button"
             className="retry-btn"
+            onClick={() => vscode.postMessage({ type: 'openSettings' })}
+          >
+            <span>设置路径</span>
+          </button>
+          <button
+            type="button"
+            className="retry-btn"
             onClick={() => vscode.postMessage({ type: 'restart' })}
           >
             <RotateCw size={12} />

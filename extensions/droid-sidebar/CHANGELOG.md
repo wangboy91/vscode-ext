@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.2
+
+- Improved cross-platform Droid CLI auto-discovery: probes common install locations (`~/.factory/bin`, `~/.bun/bin`, `/opt/homebrew/bin`, Scoop/WinGet/npm shims), runs login-shell `command -v droid` / Windows `where.exe droid`, and supports `.cmd`/`.bat` shims on Windows.
+- Added a direct "设置路径" shortcut button on the connection error banner.
+
 ## 0.1.1
 
 - Added image attachment support: paste screenshots (`Ctrl+V`), drag & drop images, or pick local image files, sent natively to Droid via `droid.add_user_message` `images`.
