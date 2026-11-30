@@ -2,7 +2,7 @@
   "name": "droid-sidebar",
   "displayName": "Droid Sidebar",
   "description": "Codex-style native sidebar chat UI for Factory Droid CLI (unofficial).",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "publisher": "wangboy91",
   "license": "MIT",
   "repository": {

@@ -65,8 +65,13 @@ export class DroidClient extends EventEmitter {
         path.join(home, 'bin', 'droid'),
         path.join(home, '.factory', 'bin', 'droid'),
         path.join(home, '.bun', 'bin', 'droid'),
+        path.join(home, '.npm-global', 'bin', 'droid'),
+        path.join(home, '.volta', 'bin', 'droid'),
+        path.join(home, '.asdf', 'shims', 'droid'),
+        path.join(home, '.local', 'share', 'mise', 'shims', 'droid'),
         '/opt/homebrew/bin/droid',
         '/usr/local/bin/droid',
+        '/home/linuxbrew/.linuxbrew/bin/droid',
         '/usr/bin/droid'
       );
     }
@@ -77,7 +82,7 @@ export class DroidClient extends EventEmitter {
       }
     }
 
-    // Dynamic lookup via system PATH / login shell (handles nvm, homebrew, custom PATHs)
+    // Dynamic lookup via system PATH / login shell (handles nvm, fnm, homebrew, zshrc, custom PATHs)
     try {
       if (process.platform === 'win32') {
         const out = execFileSync('where.exe', ['droid'], {
@@ -98,14 +103,30 @@ export class DroidClient extends EventEmitter {
           return preferred;
         }
       } else {
-        const shell = process.env.SHELL || '/bin/sh';
-        const out = execFileSync(shell, ['-lc', 'command -v droid'], {
-          encoding: 'utf8',
-          timeout: 2500,
-        }).trim();
-        const found = out.split(/\r?\n/).pop()?.trim();
-        if (found && fs.existsSync(found)) {
-          return found;
+        const shells = Array.from(
+          new Set([process.env.SHELL, '/bin/zsh', '/bin/bash', '/bin/sh'].filter(Boolean) as string[])
+        );
+        for (const shell of shells) {
+          if (!fs.existsSync(shell)) continue;
+          for (const flags of [['-ilc', 'command -v droid'], ['-lc', 'command -v droid']]) {
+            try {
+              const out = execFileSync(shell, flags, {
+                encoding: 'utf8',
+                timeout: 2500,
+                stdio: ['ignore', 'pipe', 'ignore'],
+              }).trim();
+              const found = out
+                .split(/\r?\n/)
+                .map((l) => l.trim())
+                .filter((l) => l.startsWith('/'))
+                .pop();
+              if (found && fs.existsSync(found)) {
+                return found;
+              }
+            } catch {
+              // try next flag/shell
+            }
+          }
         }
       }
     } catch {
@@ -143,11 +164,19 @@ export class DroidClient extends EventEmitter {
     const needsShell =
       process.platform === 'win32' && /\.(cmd|bat)$/i.test(exe);
 
+    const exeDir = path.isAbsolute(exe) ? path.dirname(exe) : '';
+    const currentPath = process.env.PATH || '';
+    const mergedPath =
+      exeDir && !currentPath.includes(exeDir)
+        ? `${exeDir}${path.delimiter}${currentPath}`
+        : currentPath;
+
     const proc = spawn(exe, args, {
       cwd,
       stdio: ['pipe', 'pipe', 'pipe'],
       env: {
         ...process.env,
+        PATH: mergedPath,
         FORCE_COLOR: '0',
       },
       shell: needsShell,

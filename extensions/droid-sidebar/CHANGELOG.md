@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.3
+
+- Enhanced macOS & Linux Droid CLI discovery: probes interactive login shells (`zsh`/`bash`/`sh` `-ilc` and `-lc`) to pick up `~/.zshrc` / `~/.bashrc` / nvm / fnm / Homebrew / Linuxbrew / Volta / Mise / asdf paths, and injects the resolved binary directory into child `PATH`.
+
 ## 0.1.2
 
 - Improved cross-platform Droid CLI auto-discovery: probes common install locations (`~/.factory/bin`, `~/.bun/bin`, `/opt/homebrew/bin`, Scoop/WinGet/npm shims), runs login-shell `command -v droid` / Windows `where.exe droid`, and supports `.cmd`/`.bat` shims on Windows.
