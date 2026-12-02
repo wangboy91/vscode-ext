@@ -342,7 +342,7 @@ export class MergePanel {
 <script>
   const vscode = acquireVsCodeApi();
   let regions = [];
-  let eol = '\n';
+  let eol = '\\n';
   let conflictCursor = -1;
 
   const fileTitle = document.getElementById('fileTitle');
@@ -398,7 +398,7 @@ export class MergePanel {
       fileTitle.title = msg.filePath;
       oursHeader.textContent = msg.oursLabel;
       theirsHeader.textContent = msg.theirsLabel;
-      eol = msg.eol || '\n';
+      eol = msg.eol || '\\n';
       regions = (msg.regions || []).map(r => ({
         ...r,
         usedOurs: false,
@@ -532,11 +532,11 @@ export class MergePanel {
 
       const editor = document.createElement('textarea');
       editor.className = 'result-editor';
-      editor.value = r.resultLines.join('\n');
+      editor.value = r.resultLines.join('\\n');
       editor.rows = Math.max(3, Math.min(18, Math.max(r.resultLines.length, r.oursLines.length, r.theirsLines.length) + 1));
       editor.placeholder = '点击左侧 >> 或右侧 << 填入最终代码，或直接在此手动编辑...';
       editor.addEventListener('input', () => {
-        r.resultLines = editor.value.length === 0 ? [] : editor.value.split('\n');
+        r.resultLines = editor.value.length === 0 ? [] : editor.value.split('\\n');
         r.resolved = true;
         updateBadge();
       });

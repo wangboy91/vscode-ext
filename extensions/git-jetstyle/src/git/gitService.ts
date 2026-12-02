@@ -123,8 +123,10 @@ export class GitService {
 
       if (filePath.includes(' -> ')) {
         const parts = filePath.split(' -> ');
-        originalPath = parts[0];
-        filePath = parts[1];
+        originalPath = unquoteGitPath(parts[0]);
+        filePath = unquoteGitPath(parts[1]);
+      } else {
+        filePath = unquoteGitPath(filePath);
       }
 
       const unmergedCodes = new Set(['DD', 'AU', 'UD', 'UA', 'DU', 'AA', 'UU']);
@@ -486,20 +488,28 @@ export class GitService {
     let base = '';
     let ours = '';
     let theirs = '';
-    let hasStages = false;
+    let hasOursStage = false;
+    let hasTheirsStage = false;
 
     try {
       ours = await this.runGit(['show', `:2:${gitPath}`]);
-      theirs = await this.runGit(['show', `:3:${gitPath}`]);
-      hasStages = true;
-      try {
-        base = await this.runGit(['show', `:1:${gitPath}`]);
-      } catch {
-        base = '';
-      }
+      hasOursStage = true;
     } catch {
-      hasStages = false;
+      ours = '';
     }
+    try {
+      theirs = await this.runGit(['show', `:3:${gitPath}`]);
+      hasTheirsStage = true;
+    } catch {
+      theirs = '';
+    }
+    try {
+      base = await this.runGit(['show', `:1:${gitPath}`]);
+    } catch {
+      base = '';
+    }
+
+    const hasStages = hasOursStage || hasTheirsStage;
 
     let theirsLabel = '传入版本 (Theirs)';
     try {
@@ -538,6 +548,17 @@ export class GitService {
     this.writeWorkingTreeFileContent(filePath, resolvedContent);
     await this.runGit(['add', '--', filePath.replace(/\\/g, '/')]);
   }
+}
+
+function unquoteGitPath(p: string): string {
+  const trimmed = p.trim();
+  if (trimmed.length >= 2 && trimmed.startsWith('"') && trimmed.endsWith('"')) {
+    return trimmed
+      .slice(1, -1)
+      .replace(/\\"/g, '"')
+      .replace(/\\\\/g, '\\');
+  }
+  return trimmed;
 }
 
 function parseConflictMarkers(content: string): { ours: string; theirs: string } {

@@ -2,6 +2,13 @@
 
 All notable changes to **Git-JetStyle** will be documented in this file.
 
+## [0.2.4] - 2026-12-02
+
+### Fixed
+- 修复三方合并器（3-Way Merge）Webview 脚本中换行符转义导致的“一直显示加载中...”无法渲染的问题。
+- 修复含空格文件名在 `git status` 中带多余双引号（如 `"短剧画风20张原图/..."`）的问题。
+- 优化删除/修改类合并冲突（`UD` / `DU`）的三方内容读取容错。
+
 ## [0.2.3] - 2026-12-02
 
 ### Added
