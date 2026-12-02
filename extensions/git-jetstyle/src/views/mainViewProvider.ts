@@ -358,6 +358,11 @@ export class MainViewProvider implements vscode.WebviewViewProvider {
       return;
     }
     const git = this.getGitService();
+    const cfg = vscode.workspace.getConfiguration('gitJetStyle');
+    const defaultMode = cfg.get<string>('defaultFileViewMode', 'tree');
+    const showBadge = cfg.get<boolean>('showActivityBarBadge', true);
+    const effectiveMode = this.context.globalState.get<string>(VIEW_MODE_KEY, defaultMode);
+
     if (!git || !(await git.isGitRepo())) {
       this.view.badge = undefined;
       this.view.webview.postMessage({
@@ -369,7 +374,7 @@ export class MainViewProvider implements vscode.WebviewViewProvider {
         branches: [],
         favorites: [],
         aheadBehind: { ahead: 0, behind: 0 },
-        fileViewMode: this.context.globalState.get<string>(VIEW_MODE_KEY, 'tree')
+        fileViewMode: effectiveMode
       });
       return;
     }
@@ -383,7 +388,7 @@ export class MainViewProvider implements vscode.WebviewViewProvider {
     ]);
 
     this.view.badge =
-      files.length > 0
+      showBadge && files.length > 0
         ? { value: files.length, tooltip: `${files.length} 个未提交的更改` }
         : undefined;
 
@@ -396,7 +401,7 @@ export class MainViewProvider implements vscode.WebviewViewProvider {
       branches,
       favorites: this.getFavorites(),
       aheadBehind,
-      fileViewMode: this.context.globalState.get<string>(VIEW_MODE_KEY, 'tree')
+      fileViewMode: effectiveMode
     });
   }
 

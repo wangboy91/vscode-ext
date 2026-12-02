@@ -2,9 +2,13 @@
   "name": "git-jetstyle",
   "displayName": "Git-JetStyle",
   "description": "Clean, JetBrains-style Git workflow for VS Code: branch tree popup, checkbox commit panel, cross-branch diff with << apply, and 3-way merge editor.",
-  "version": "0.2.2",
+  "version": "0.2.3",
   "publisher": "wangboy91",
   "license": "MIT",
+  "homepage": "https://github.com/wangboy91/vscode-ext/tree/main/extensions/git-jetstyle#readme",
+  "bugs": {
+    "url": "https://github.com/wangboy91/vscode-ext/issues"
+  },
   "repository": {
     "type": "git",
     "url": "https://github.com/wangboy91/vscode-ext.git",
@@ -94,6 +98,39 @@
           "group": "inline"
         }
       ]
+    },
+    "configuration": {
+      "title": "Git-JetStyle",
+      "properties": {
+        "gitJetStyle.gitPath": {
+          "type": "string",
+          "default": "git",
+          "description": "Git 可执行文件路径（默认 'git'，从系统 PATH 自动解析）。"
+        },
+        "gitJetStyle.defaultFileViewMode": {
+          "type": "string",
+          "enum": [
+            "tree",
+            "list"
+          ],
+          "enumDescriptions": [
+            "树形视图（自动合并单层嵌套路径）",
+            "平铺列表视图"
+          ],
+          "default": "tree",
+          "description": "提交面板中变更文件的默认展示模式。"
+        },
+        "gitJetStyle.showStatusBarBranch": {
+          "type": "boolean",
+          "default": true,
+          "description": "在底部状态栏显示当前 Git 分支快捷入口。"
+        },
+        "gitJetStyle.showActivityBarBadge": {
+          "type": "boolean",
+          "default": true,
+          "description": "在左侧活动栏 Git-JetStyle 图标上显示未提交更改数量角标。"
+        }
+      }
     }
   },
   "scripts": {

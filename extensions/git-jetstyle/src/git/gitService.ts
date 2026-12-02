@@ -55,12 +55,15 @@ export interface ThreeWayContent {
 }
 
 export class GitService {
-  constructor(private readonly workspaceRoot: string) {}
+  constructor(
+    private readonly workspaceRoot: string,
+    private readonly gitExecutable: string = 'git'
+  ) {}
 
   private async runGit(args: string[], allowNonZero = false): Promise<string> {
     try {
       const { stdout } = await execFileAsync(
-        'git',
+        this.gitExecutable || 'git',
         ['-c', 'core.quotepath=false', ...args],
         {
           cwd: this.workspaceRoot,

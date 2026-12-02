@@ -12,7 +12,8 @@ export function activate(context: vscode.ExtensionContext): void {
     if (!folder) {
       return undefined;
     }
-    return new GitService(folder.uri.fsPath);
+    const gitPath = vscode.workspace.getConfiguration('gitJetStyle').get<string>('gitPath', 'git');
+    return new GitService(folder.uri.fsPath, gitPath);
   };
 
   // Status bar item (JetBrains-style branch trigger)
@@ -22,6 +23,13 @@ export function activate(context: vscode.ExtensionContext): void {
   context.subscriptions.push(branchStatusBar);
 
   const updateStatusBar = async () => {
+    const showStatusBar = vscode.workspace
+      .getConfiguration('gitJetStyle')
+      .get<boolean>('showStatusBarBranch', true);
+    if (!showStatusBar) {
+      branchStatusBar.hide();
+      return;
+    }
     const git = getGitService();
     if (!git || !(await git.isGitRepo())) {
       branchStatusBar.hide();
@@ -187,7 +195,14 @@ export function activate(context: vscode.ExtensionContext): void {
   watcher.onDidChange(scheduleRefresh);
   watcher.onDidCreate(scheduleRefresh);
   watcher.onDidDelete(scheduleRefresh);
-  context.subscriptions.push(watcher);
+  context.subscriptions.push(
+    watcher,
+    vscode.workspace.onDidChangeConfiguration((e) => {
+      if (e.affectsConfiguration('gitJetStyle')) {
+        void refreshAll();
+      }
+    })
+  );
 
   void updateStatusBar();
 }
