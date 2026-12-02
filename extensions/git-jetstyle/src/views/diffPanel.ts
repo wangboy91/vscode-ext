@@ -1,0 +1,550 @@
+import * as vscode from 'vscode';
+import { computeDiffHunks, DiffHunk, splitLines } from '../git/diffUtils';
+import { DiffFileEntry, GitService } from '../git/gitService';
+
+export class DiffPanel {
+  private static currentPanel: DiffPanel | undefined;
+  private readonly panel: vscode.WebviewPanel;
+  private files: DiffFileEntry[] = [];
+  private currentIndex = 0;
+  private targetRef = 'HEAD';
+  private undoStack: Map<string, string[]> = new Map();
+
+  private constructor(
+    private readonly getGitService: () => GitService | undefined,
+    private readonly onFileModified: () => void
+  ) {
+    this.panel = vscode.window.createWebviewPanel(
+      'gitJetStyle.diffPanel',
+      'Git-JetStyle: 差异对比',
+      vscode.ViewColumn.Active,
+      { enableScripts: true, retainContextWhenHidden: true }
+    );
+
+    this.panel.webview.html = this.getHtml();
+
+    this.panel.onDidDispose(() => {
+      DiffPanel.currentPanel = undefined;
+    });
+
+    this.panel.webview.onDidReceiveMessage(async (msg) => {
+      const git = this.getGitService();
+      if (!git) {
+        return;
+      }
+
+      try {
+        switch (msg.type) {
+          case 'ready':
+            await this.sendCurrentFile();
+            break;
+          case 'selectFile':
+            if (typeof msg.index === 'number' && msg.index >= 0 && msg.index < this.files.length) {
+              this.currentIndex = msg.index;
+              await this.sendCurrentFile();
+            }
+            break;
+          case 'refresh':
+            await this.sendCurrentFile();
+            break;
+          case 'applyHunkFromRight': {
+            await this.applyHunk(msg.hunkId);
+            break;
+          }
+          case 'applyAllFromRight': {
+            const entry = this.files[this.currentIndex];
+            if (!entry) {
+              return;
+            }
+            const leftBefore = git.getWorkingTreeFileContent(entry.path);
+            this.pushUndo(entry.path, leftBefore);
+            const rightText = await git.getFileContentAtRef(this.targetRef, entry.oldPath || entry.path);
+            git.writeWorkingTreeFileContent(entry.path, rightText);
+            await this.sendCurrentFile();
+            this.onFileModified();
+            break;
+          }
+          case 'undo': {
+            const entry = this.files[this.currentIndex];
+            if (!entry) {
+              return;
+            }
+            const stack = this.undoStack.get(entry.path);
+            if (stack && stack.length > 0) {
+              const prev = stack.pop()!;
+              git.writeWorkingTreeFileContent(entry.path, prev);
+              await this.sendCurrentFile();
+              this.onFileModified();
+            }
+            break;
+          }
+        }
+      } catch (err: unknown) {
+        const message = err instanceof Error ? err.message : String(err);
+        vscode.window.showErrorMessage(`Git-JetStyle Diff: ${message}`);
+      }
+    });
+  }
+
+  static async show(
+    getGitService: () => GitService | undefined,
+    targetRef: string,
+    files: DiffFileEntry[],
+    initialIndex: number,
+    onFileModified: () => void
+  ): Promise<void> {
+    if (files.length === 0) {
+      vscode.window.showInformationMessage(`当前工作树与 '${targetRef}' 没有任何差异`);
+      return;
+    }
+
+    if (!DiffPanel.currentPanel) {
+      DiffPanel.currentPanel = new DiffPanel(getGitService, onFileModified);
+    } else {
+      DiffPanel.currentPanel.panel.reveal(vscode.ViewColumn.Active);
+    }
+
+    const inst = DiffPanel.currentPanel;
+    inst.targetRef = targetRef;
+    inst.files = files;
+    inst.currentIndex = Math.max(0, Math.min(initialIndex, files.length - 1));
+    await inst.sendCurrentFile();
+  }
+
+  private pushUndo(filePath: string, content: string): void {
+    const stack = this.undoStack.get(filePath) || [];
+    stack.push(content);
+    if (stack.length > 30) {
+      stack.shift();
+    }
+    this.undoStack.set(filePath, stack);
+  }
+
+  private async applyHunk(hunkId: number): Promise<void> {
+    const git = this.getGitService();
+    const entry = this.files[this.currentIndex];
+    if (!git || !entry) {
+      return;
+    }
+
+    const leftText = git.getWorkingTreeFileContent(entry.path);
+    const rightText = await git.getFileContentAtRef(this.targetRef, entry.oldPath || entry.path);
+    const hunks = computeDiffHunks(leftText, rightText);
+    const target = hunks.find((h) => h.id === hunkId);
+    if (!target || target.type !== 'change') {
+      return;
+    }
+
+    this.pushUndo(entry.path, leftText);
+
+    const eol = leftText.includes('\r\n') ? '\r\n' : '\n';
+    const leftLines = splitLines(leftText);
+    const updatedLines = [
+      ...leftLines.slice(0, target.leftStart),
+      ...target.rightLines,
+      ...leftLines.slice(target.leftStart + target.leftLines.length)
+    ];
+    const newContent = updatedLines.join(eol);
+
+    git.writeWorkingTreeFileContent(entry.path, newContent);
+    await this.sendCurrentFile();
+    this.onFileModified();
+  }
+
+  private async sendCurrentFile(): Promise<void> {
+    const git = this.getGitService();
+    const entry = this.files[this.currentIndex];
+    if (!git || !entry) {
+      return;
+    }
+
+    const leftText = git.getWorkingTreeFileContent(entry.path);
+    const rightText = await git.getFileContentAtRef(this.targetRef, entry.oldPath || entry.path);
+    const hunks: DiffHunk[] = computeDiffHunks(leftText, rightText);
+    const fileName = entry.path.split('/').pop() || entry.path;
+
+    this.panel.title = `差异: ${fileName} (${this.currentIndex + 1}/${this.files.length})`;
+
+    this.panel.webview.postMessage({
+      type: 'render',
+      targetRef: this.targetRef,
+      files: this.files,
+      currentIndex: this.currentIndex,
+      currentFile: entry,
+      hunks,
+      canUndo: (this.undoStack.get(entry.path)?.length || 0) > 0
+    });
+  }
+
+  private getHtml(): string {
+    return /* html */ `<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<style>
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0;
+    padding: 0;
+    height: 100%;
+    font-family: var(--vscode-font-family);
+    color: var(--vscode-foreground);
+    background: var(--vscode-editor-background);
+    overflow: hidden;
+  }
+  .page {
+    display: flex;
+    flex-direction: column;
+    height: 100vh;
+  }
+  .topbar {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 6px 10px;
+    background: var(--vscode-titleBar-activeBackground, var(--vscode-sideBar-background));
+    border-bottom: 1px solid var(--vscode-panel-border, rgba(128,128,128,0.25));
+    flex-shrink: 0;
+  }
+  .btn {
+    background: transparent;
+    color: var(--vscode-foreground);
+    border: 1px solid transparent;
+    border-radius: 4px;
+    padding: 3px 8px;
+    font-size: 12px;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+  }
+  .btn:hover:not(:disabled) {
+    background: var(--vscode-toolbar-hoverBackground, rgba(128,128,128,0.2));
+  }
+  .btn:disabled { opacity: 0.4; cursor: not-allowed; }
+  .btn-outline {
+    border-color: var(--vscode-panel-border, rgba(128,128,128,0.35));
+  }
+  .file-select {
+    background: var(--vscode-dropdown-background);
+    color: var(--vscode-dropdown-foreground);
+    border: 1px solid var(--vscode-dropdown-border, rgba(128,128,128,0.3));
+    border-radius: 4px;
+    padding: 3px 6px;
+    font-size: 12px;
+    max-width: 340px;
+  }
+  .sep {
+    width: 1px;
+    height: 16px;
+    background: var(--vscode-panel-border, rgba(128,128,128,0.3));
+    margin: 0 2px;
+  }
+  .spacer { flex: 1; }
+  .diff-count {
+    font-size: 12px;
+    opacity: 0.8;
+    padding: 2px 8px;
+    border-radius: 10px;
+    background: var(--vscode-badge-background, rgba(128,128,128,0.2));
+  }
+  .pane-headers {
+    display: grid;
+    grid-template-columns: 1fr 42px 1fr;
+    background: var(--vscode-editorGroupHeader-tabsBackground, var(--vscode-sideBar-background));
+    border-bottom: 1px solid var(--vscode-panel-border, rgba(128,128,128,0.25));
+    font-size: 12px;
+    flex-shrink: 0;
+  }
+  .pane-header {
+    padding: 5px 10px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .pane-header.center {
+    text-align: center;
+    border-left: 1px solid var(--vscode-panel-border, rgba(128,128,128,0.2));
+    border-right: 1px solid var(--vscode-panel-border, rgba(128,128,128,0.2));
+    opacity: 0.65;
+  }
+  .diff-scroll {
+    flex: 1;
+    overflow: auto;
+    font-family: var(--vscode-editor-font-family, Consolas, 'Courier New', monospace);
+    font-size: var(--vscode-editor-font-size, 13px);
+    line-height: 20px;
+  }
+  .diff-table {
+    width: 100%;
+    border-collapse: collapse;
+    table-layout: fixed;
+  }
+  .diff-table td {
+    padding: 0;
+    vertical-align: top;
+    white-space: pre;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .col-ln {
+    width: 46px;
+    text-align: right;
+    padding: 0 8px 0 4px !important;
+    color: var(--vscode-editorLineNumber-foreground, #6e7681);
+    user-select: none;
+    border-right: 1px solid rgba(128,128,128,0.12);
+  }
+  .col-code {
+    padding: 0 8px !important;
+    white-space: pre-wrap;
+    word-break: break-all;
+  }
+  .col-mid {
+    width: 42px;
+    text-align: center;
+    background: var(--vscode-editorGutter-background, rgba(128,128,128,0.06));
+    border-left: 1px solid rgba(128,128,128,0.18);
+    border-right: 1px solid rgba(128,128,128,0.18);
+    user-select: none;
+  }
+  .row-del { background: rgba(241, 76, 76, 0.16); }
+  .row-add { background: rgba(46, 160, 67, 0.20); }
+  .row-mod-left { background: rgba(56, 139, 253, 0.16); }
+  .row-mod-right { background: rgba(46, 160, 67, 0.18); }
+  .row-empty { background: rgba(128, 128, 128, 0.06); }
+  .apply-btn {
+    background: #2e7d32;
+    color: #fff;
+    border: none;
+    border-radius: 3px;
+    padding: 1px 6px;
+    font-size: 11px;
+    font-weight: 700;
+    cursor: pointer;
+    line-height: 16px;
+  }
+  .apply-btn:hover { background: #388e3c; transform: scale(1.06); }
+  .hunk-active td {
+    box-shadow: inset 0 1px 0 #3574f0;
+  }
+  .no-diff {
+    padding: 40px;
+    text-align: center;
+    opacity: 0.65;
+    font-family: var(--vscode-font-family);
+  }
+</style>
+</head>
+<body>
+<div class="page">
+  <div class="topbar">
+    <button class="btn" id="btnPrevHunk" title="上一处差异 (Alt+↑)">↑</button>
+    <button class="btn" id="btnNextHunk" title="下一处差异 (Alt+↓)">↓</button>
+    <span class="sep"></span>
+    <button class="btn" id="btnPrevFile" title="上一个文件 (Alt+←)">←</button>
+    <span id="fileCounter" style="font-size:12px;min-width:74px;text-align:center;">0/0 个文件</span>
+    <button class="btn" id="btnNextFile" title="下一个文件 (Alt+→)">→</button>
+    <select class="file-select" id="fileSelect"></select>
+    <span class="spacer"></span>
+    <span class="diff-count" id="diffCount">0 个差异</span>
+    <button class="btn btn-outline" id="btnUndo" disabled title="撤销上次 << 合入">↶ 撤销</button>
+    <button class="btn btn-outline" id="btnApplyAll" title="用右侧分支内容完全覆盖当前工作区文件">≪ 全部采用右侧</button>
+    <button class="btn" id="btnRefresh" title="刷新对比">↻</button>
+  </div>
+
+  <div class="pane-headers">
+    <div class="pane-header" id="leftHeader">当前版本</div>
+    <div class="pane-header center">合入</div>
+    <div class="pane-header" id="rightHeader">目标分支</div>
+  </div>
+
+  <div class="diff-scroll" id="diffScroll">
+    <div class="no-diff">正在加载差异...</div>
+  </div>
+</div>
+
+<script>
+  const vscode = acquireVsCodeApi();
+  let state = null;
+  let changeHunkIds = [];
+  let activeHunkCursor = -1;
+
+  const btnPrevHunk = document.getElementById('btnPrevHunk');
+  const btnNextHunk = document.getElementById('btnNextHunk');
+  const btnPrevFile = document.getElementById('btnPrevFile');
+  const btnNextFile = document.getElementById('btnNextFile');
+  const fileCounter = document.getElementById('fileCounter');
+  const fileSelect = document.getElementById('fileSelect');
+  const diffCount = document.getElementById('diffCount');
+  const btnUndo = document.getElementById('btnUndo');
+  const btnApplyAll = document.getElementById('btnApplyAll');
+  const btnRefresh = document.getElementById('btnRefresh');
+  const leftHeader = document.getElementById('leftHeader');
+  const rightHeader = document.getElementById('rightHeader');
+  const diffScroll = document.getElementById('diffScroll');
+
+  btnPrevFile.addEventListener('click', () => {
+    if (state && state.currentIndex > 0) {
+      vscode.postMessage({ type: 'selectFile', index: state.currentIndex - 1 });
+    }
+  });
+  btnNextFile.addEventListener('click', () => {
+    if (state && state.currentIndex < state.files.length - 1) {
+      vscode.postMessage({ type: 'selectFile', index: state.currentIndex + 1 });
+    }
+  });
+  fileSelect.addEventListener('change', () => {
+    vscode.postMessage({ type: 'selectFile', index: Number(fileSelect.value) });
+  });
+  btnRefresh.addEventListener('click', () => vscode.postMessage({ type: 'refresh' }));
+  btnUndo.addEventListener('click', () => vscode.postMessage({ type: 'undo' }));
+  btnApplyAll.addEventListener('click', () => vscode.postMessage({ type: 'applyAllFromRight' }));
+
+  function jumpHunk(delta) {
+    if (changeHunkIds.length === 0) return;
+    activeHunkCursor = (activeHunkCursor + delta + changeHunkIds.length) % changeHunkIds.length;
+    const id = changeHunkIds[activeHunkCursor];
+    const el = document.querySelector('tr[data-hunk-start="' + id + '"]');
+    if (el) {
+      el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }
+  }
+  btnPrevHunk.addEventListener('click', () => jumpHunk(-1));
+  btnNextHunk.addEventListener('click', () => jumpHunk(1));
+
+  window.addEventListener('keydown', (e) => {
+    if (e.altKey && e.key === 'ArrowDown') { e.preventDefault(); jumpHunk(1); }
+    if (e.altKey && e.key === 'ArrowUp') { e.preventDefault(); jumpHunk(-1); }
+    if (e.altKey && e.key === 'ArrowLeft') { e.preventDefault(); btnPrevFile.click(); }
+    if (e.altKey && e.key === 'ArrowRight') { e.preventDefault(); btnNextFile.click(); }
+  });
+
+  window.addEventListener('message', (event) => {
+    const msg = event.data;
+    if (msg.type === 'render') {
+      state = msg;
+      render();
+    }
+  });
+
+  function render() {
+    const { files, currentIndex, currentFile, targetRef, hunks, canUndo } = state;
+    fileCounter.textContent = (currentIndex + 1) + '/' + files.length + ' 个文件';
+    btnPrevFile.disabled = currentIndex <= 0;
+    btnNextFile.disabled = currentIndex >= files.length - 1;
+    btnUndo.disabled = !canUndo;
+
+    fileSelect.innerHTML = '';
+    files.forEach((f, idx) => {
+      const opt = document.createElement('option');
+      opt.value = String(idx);
+      opt.textContent = '[' + f.status + '] ' + f.path;
+      if (idx === currentIndex) opt.selected = true;
+      fileSelect.appendChild(opt);
+    });
+
+    leftHeader.textContent = '当前版本: ' + currentFile.path;
+    rightHeader.textContent = '🔒 ' + targetRef;
+
+    changeHunkIds = hunks.filter(h => h.type === 'change').map(h => h.id);
+    activeHunkCursor = -1;
+    diffCount.textContent = changeHunkIds.length + ' 个差异';
+    btnApplyAll.disabled = changeHunkIds.length === 0;
+
+    if (hunks.length === 0 || (hunks.length === 1 && hunks[0].type === 'equal' && hunks[0].leftLines.length === 0)) {
+      diffScroll.innerHTML = '<div class="no-diff">文件内容为空或完全一致</div>';
+      return;
+    }
+
+    const table = document.createElement('table');
+    table.className = 'diff-table';
+
+    const colgroup = document.createElement('colgroup');
+    colgroup.innerHTML = '<col style="width:46px"><col><col style="width:42px"><col style="width:46px"><col>';
+    table.appendChild(colgroup);
+
+    const tbody = document.createElement('tbody');
+
+    for (const h of hunks) {
+      if (h.type === 'equal') {
+        for (let i = 0; i < h.leftLines.length; i++) {
+          const tr = document.createElement('tr');
+          tr.innerHTML =
+            '<td class="col-ln">' + (h.leftStart + i + 1) + '</td>' +
+            '<td class="col-code">' + escapeHtml(h.leftLines[i]) + '</td>' +
+            '<td class="col-mid"></td>' +
+            '<td class="col-ln">' + (h.rightStart + i + 1) + '</td>' +
+            '<td class="col-code">' + escapeHtml(h.rightLines[i]) + '</td>';
+          tbody.appendChild(tr);
+        }
+      } else {
+        const maxRows = Math.max(h.leftLines.length, h.rightLines.length, 1);
+        const isPureAdd = h.leftLines.length === 0;
+        const isPureDel = h.rightLines.length === 0;
+
+        for (let i = 0; i < maxRows; i++) {
+          const tr = document.createElement('tr');
+          if (i === 0) tr.setAttribute('data-hunk-start', String(h.id));
+
+          const hasL = i < h.leftLines.length;
+          const hasR = i < h.rightLines.length;
+
+          const leftCls = hasL ? (isPureDel ? 'row-del' : 'row-mod-left') : 'row-empty';
+          const rightCls = hasR ? (isPureAdd ? 'row-add' : 'row-mod-right') : 'row-empty';
+
+          const tdLnL = document.createElement('td');
+          tdLnL.className = 'col-ln ' + leftCls;
+          tdLnL.textContent = hasL ? String(h.leftStart + i + 1) : '';
+
+          const tdCodeL = document.createElement('td');
+          tdCodeL.className = 'col-code ' + leftCls;
+          tdCodeL.textContent = hasL ? h.leftLines[i] : '';
+
+          const tdMid = document.createElement('td');
+          tdMid.className = 'col-mid';
+          if (i === 0) {
+            const btn = document.createElement('button');
+            btn.className = 'apply-btn';
+            btn.textContent = '<<';
+            btn.title = '将右侧此块代码合入当前工作区';
+            btn.addEventListener('click', () => {
+              vscode.postMessage({ type: 'applyHunkFromRight', hunkId: h.id });
+            });
+            tdMid.appendChild(btn);
+          }
+
+          const tdLnR = document.createElement('td');
+          tdLnR.className = 'col-ln ' + rightCls;
+          tdLnR.textContent = hasR ? String(h.rightStart + i + 1) : '';
+
+          const tdCodeR = document.createElement('td');
+          tdCodeR.className = 'col-code ' + rightCls;
+          tdCodeR.textContent = hasR ? h.rightLines[i] : '';
+
+          tr.appendChild(tdLnL);
+          tr.appendChild(tdCodeL);
+          tr.appendChild(tdMid);
+          tr.appendChild(tdLnR);
+          tr.appendChild(tdCodeR);
+          tbody.appendChild(tr);
+        }
+      }
+    }
+
+    table.appendChild(tbody);
+    diffScroll.innerHTML = '';
+    diffScroll.appendChild(table);
+  }
+
+  function escapeHtml(s) {
+    return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  }
+
+  vscode.postMessage({ type: 'ready' });
+</script>
+</body>
+</html>`;
+  }
+}

@@ -1,0 +1,1627 @@
+import * as path from 'path';
+import * as vscode from 'vscode';
+import { GitService } from '../git/gitService';
+
+export interface MainViewCallbacks {
+  onOpenFileDiff: (filePath: string) => void;
+  onOpenThreeWayMerge: (filePath: string) => void;
+  onCompareWithCurrent: (branchName: string) => void;
+  onCompareWithWorkingTree: (branchName: string) => void;
+  onAfterGitChange: () => void;
+}
+
+const FAVORITES_KEY = 'gitJetStyle.favoriteBranches';
+const VIEW_MODE_KEY = 'gitJetStyle.commitFileViewMode';
+
+export class MainViewProvider implements vscode.WebviewViewProvider {
+  public static readonly viewType = 'gitJetStyle.mainView';
+  private view?: vscode.WebviewView;
+  private pendingTab?: 'commit' | 'branches';
+
+  constructor(
+    private readonly context: vscode.ExtensionContext,
+    private readonly getGitService: () => GitService | undefined,
+    private readonly callbacks: MainViewCallbacks
+  ) {}
+
+  resolveWebviewView(webviewView: vscode.WebviewView): void {
+    this.view = webviewView;
+    webviewView.webview.options = { enableScripts: true };
+    webviewView.webview.html = this.getHtml();
+
+    webviewView.webview.onDidReceiveMessage(async (msg) => {
+      const git = this.getGitService();
+      if (!git && msg.type !== 'setFileViewMode') {
+        return;
+      }
+
+      try {
+        switch (msg.type) {
+          case 'ready':
+          case 'refresh':
+            await this.refresh();
+            if (this.pendingTab) {
+              this.view?.webview.postMessage({ type: 'switchTab', tab: this.pendingTab, focusSearch: this.pendingTab === 'branches' });
+              this.pendingTab = undefined;
+            }
+            break;
+          case 'setFileViewMode':
+            await this.context.globalState.update(VIEW_MODE_KEY, msg.mode === 'list' ? 'list' : 'tree');
+            break;
+
+          // ===== Commit tab actions =====
+          case 'openDiff':
+            this.callbacks.onOpenFileDiff(msg.path);
+            break;
+          case 'openMerge':
+            this.callbacks.onOpenThreeWayMerge(msg.path);
+            break;
+          case 'getLastCommitMessage': {
+            const lastMsg = await git!.getLastCommitMessage();
+            this.view?.webview.postMessage({ type: 'lastCommitMessage', message: lastMsg });
+            break;
+          }
+          case 'revert': {
+            const files: string[] = msg.files || [];
+            if (files.length === 0) {
+              vscode.window.showInformationMessage('请先勾选要回滚的文件');
+              return;
+            }
+            const confirm = await vscode.window.showWarningMessage(
+              `确定要回滚这 ${files.length} 个文件的本地更改吗？未提交的修改将会丢失。`,
+              { modal: true },
+              '确定回滚'
+            );
+            if (confirm === '确定回滚') {
+              await git!.revertFiles(files);
+              vscode.window.showInformationMessage(`已回滚 ${files.length} 个文件`);
+              await this.refresh();
+              this.callbacks.onAfterGitChange();
+            }
+            break;
+          }
+          case 'commit': {
+            const files: string[] = msg.files || [];
+            const message: string = msg.message || '';
+            const amend: boolean = !!msg.amend;
+            const push: boolean = !!msg.push;
+
+            await vscode.window.withProgress(
+              {
+                location: vscode.ProgressLocation.Notification,
+                title: push ? '正在提交并推送...' : '正在提交...',
+                cancellable: false
+              },
+              async () => {
+                await git!.commitFiles(files, message, amend, push);
+              }
+            );
+
+            vscode.window.showInformationMessage(push ? '提交并推送成功' : '提交成功');
+            this.view?.webview.postMessage({ type: 'commitSuccess' });
+            await this.refresh();
+            this.callbacks.onAfterGitChange();
+            break;
+          }
+
+          // ===== Branches tab actions =====
+          case 'toggleFavorite': {
+            const favs = new Set(this.getFavorites());
+            if (favs.has(msg.branch)) {
+              favs.delete(msg.branch);
+            } else {
+              favs.add(msg.branch);
+            }
+            await this.context.globalState.update(FAVORITES_KEY, Array.from(favs));
+            await this.refresh();
+            break;
+          }
+          case 'pull':
+            await vscode.window.withProgress(
+              { location: vscode.ProgressLocation.Notification, title: '正在更新项目 (git pull)...' },
+              async () => {
+                await git!.pull();
+              }
+            );
+            vscode.window.showInformationMessage('更新项目完成');
+            await this.refresh();
+            this.callbacks.onAfterGitChange();
+            break;
+          case 'pushCurrent':
+            await vscode.window.withProgress(
+              { location: vscode.ProgressLocation.Notification, title: '正在推送当前分支 (git push)...' },
+              async () => {
+                await git!.push();
+              }
+            );
+            vscode.window.showInformationMessage('推送成功');
+            await this.refresh();
+            break;
+          case 'syncCurrent':
+            await vscode.window.withProgress(
+              { location: vscode.ProgressLocation.Notification, title: '正在同步更改 (拉取 + 推送)...' },
+              async () => {
+                await git!.sync();
+              }
+            );
+            vscode.window.showInformationMessage('同步完成');
+            await this.refresh();
+            this.callbacks.onAfterGitChange();
+            break;
+          case 'fetch':
+            await vscode.window.withProgress(
+              { location: vscode.ProgressLocation.Notification, title: '正在获取远程分支 (git fetch)...' },
+              async () => {
+                await git!.fetch();
+              }
+            );
+            vscode.window.showInformationMessage('获取远程分支完成');
+            await this.refresh();
+            break;
+          case 'createBranch': {
+            const fromBranch: string | undefined = msg.from;
+            const newName = await vscode.window.showInputBox({
+              prompt: fromBranch ? `从 '${fromBranch}' 新建分支` : '新建分支名称',
+              placeHolder: '例如: feature/my-feature'
+            });
+            if (newName && newName.trim()) {
+              await git!.createBranch(newName.trim(), fromBranch);
+              vscode.window.showInformationMessage(`已创建并切换到分支 ${newName.trim()}`);
+              await this.refresh();
+              this.callbacks.onAfterGitChange();
+            }
+            break;
+          }
+          case 'checkoutRevision': {
+            const ref = await vscode.window.showInputBox({
+              prompt: '输入要签出的 Tag 名称或 Commit Hash',
+              placeHolder: '例如: v1.0.0 或 a1b2c3d'
+            });
+            if (ref && ref.trim()) {
+              await git!.checkoutRevision(ref.trim());
+              vscode.window.showInformationMessage(`已签出: ${ref.trim()}`);
+              await this.refresh();
+              this.callbacks.onAfterGitChange();
+            }
+            break;
+          }
+          case 'checkout':
+            await git!.checkoutBranch(msg.branch, !!msg.isRemote);
+            vscode.window.showInformationMessage(`已签出分支: ${msg.branch}`);
+            await this.refresh();
+            this.callbacks.onAfterGitChange();
+            break;
+          case 'checkoutAndRebase': {
+            const onto = await git!.getCurrentBranch();
+            try {
+              await git!.checkoutAndRebase(msg.branch, onto, !!msg.isRemote);
+              vscode.window.showInformationMessage(`已签出 '${msg.branch}' 并变基到 '${onto}'`);
+            } catch (e: unknown) {
+              const errMsg = e instanceof Error ? e.message : String(e);
+              vscode.window.showWarningMessage(`签出并变基出现冲突或异常: ${errMsg}`);
+            }
+            await this.refresh();
+            this.callbacks.onAfterGitChange();
+            break;
+          }
+          case 'checkoutAndUpdate':
+            await vscode.window.withProgress(
+              { location: vscode.ProgressLocation.Notification, title: `正在签出并更新 '${msg.branch}'...` },
+              async () => {
+                await git!.checkoutAndUpdate(msg.branch, !!msg.isRemote);
+              }
+            );
+            vscode.window.showInformationMessage(`已签出并更新分支: ${msg.branch}`);
+            await this.refresh();
+            this.callbacks.onAfterGitChange();
+            break;
+          case 'updateBranch':
+            await vscode.window.withProgress(
+              { location: vscode.ProgressLocation.Notification, title: `正在更新分支 '${msg.branch}'...` },
+              async () => {
+                await git!.updateBranch(msg.branch, !!msg.isCurrent, msg.upstream);
+              }
+            );
+            vscode.window.showInformationMessage(`分支 '${msg.branch}' 已更新`);
+            await this.refresh();
+            this.callbacks.onAfterGitChange();
+            break;
+          case 'compareWithCurrent':
+            this.callbacks.onCompareWithCurrent(msg.branch);
+            break;
+          case 'compareWorkingTree':
+            this.callbacks.onCompareWithWorkingTree(msg.branch);
+            break;
+          case 'merge': {
+            const current = await git!.getCurrentBranch();
+            try {
+              await git!.mergeBranch(msg.branch);
+              vscode.window.showInformationMessage(`已将 '${msg.branch}' 合并到 '${current}'`);
+            } catch (e: unknown) {
+              const errMsg = e instanceof Error ? e.message : String(e);
+              vscode.window.showWarningMessage(
+                `合并出现冲突，请在「提交」页签点击「三方合并」解决: ${errMsg}`
+              );
+            }
+            await this.refresh();
+            this.callbacks.onAfterGitChange();
+            break;
+          }
+          case 'rebase': {
+            const current = await git!.getCurrentBranch();
+            try {
+              await git!.rebaseBranch(msg.branch);
+              vscode.window.showInformationMessage(`已将 '${current}' 变基到 '${msg.branch}'`);
+            } catch (e: unknown) {
+              const errMsg = e instanceof Error ? e.message : String(e);
+              vscode.window.showWarningMessage(`变基出现冲突或异常: ${errMsg}`);
+            }
+            await this.refresh();
+            this.callbacks.onAfterGitChange();
+            break;
+          }
+          case 'newWorktree': {
+            const root = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath || '';
+            const safeName = String(msg.branch).replace(/[^\w.-]+/g, '-');
+            const defaultDir = root ? path.join(path.dirname(root), `${path.basename(root)}-${safeName}`) : '';
+            const targetDir = await vscode.window.showInputBox({
+              prompt: `从 '${msg.branch}' 新建工作树 (Worktree) 目录路径`,
+              value: defaultDir
+            });
+            if (targetDir && targetDir.trim()) {
+              await git!.createWorktree(msg.branch, targetDir.trim());
+              const openChoice = await vscode.window.showInformationMessage(
+                `工作树已创建: ${targetDir.trim()}`,
+                '在新窗口打开'
+              );
+              if (openChoice === '在新窗口打开') {
+                await vscode.commands.executeCommand('vscode.openFolder', vscode.Uri.file(targetDir.trim()), true);
+              }
+            }
+            break;
+          }
+          case 'push':
+            await vscode.window.withProgress(
+              { location: vscode.ProgressLocation.Notification, title: `正在推送 ${msg.branch}...` },
+              async () => {
+                await git!.push(msg.branch);
+              }
+            );
+            vscode.window.showInformationMessage(`推送成功: ${msg.branch}`);
+            await this.refresh();
+            break;
+          case 'rename': {
+            const newName = await vscode.window.showInputBox({
+              prompt: `重命名分支 '${msg.branch}'`,
+              value: msg.branch
+            });
+            if (newName && newName.trim() && newName.trim() !== msg.branch) {
+              await git!.renameBranch(msg.branch, newName.trim());
+              vscode.window.showInformationMessage(`已重命名为 ${newName.trim()}`);
+              await this.refresh();
+              this.callbacks.onAfterGitChange();
+            }
+            break;
+          }
+          case 'delete': {
+            if (msg.isRemote) {
+              const confirm = await vscode.window.showWarningMessage(
+                `确定要删除远程分支 '${msg.branch}' 吗？此操作会影响远程仓库。`,
+                { modal: true },
+                '删除远程分支'
+              );
+              if (confirm === '删除远程分支') {
+                await git!.deleteRemoteBranch(msg.branch);
+                vscode.window.showInformationMessage(`已删除远程分支: ${msg.branch}`);
+                await this.refresh();
+              }
+            } else {
+              const confirm = await vscode.window.showWarningMessage(
+                `确定要删除本地分支 '${msg.branch}' 吗？`,
+                { modal: true },
+                '删除',
+                '强制删除 (-D)'
+              );
+              if (confirm === '删除' || confirm === '强制删除 (-D)') {
+                await git!.deleteBranch(msg.branch, confirm === '强制删除 (-D)');
+                vscode.window.showInformationMessage(`已删除分支: ${msg.branch}`);
+                await this.refresh();
+                this.callbacks.onAfterGitChange();
+              }
+            }
+            break;
+          }
+        }
+      } catch (err: unknown) {
+        const message = err instanceof Error ? err.message : String(err);
+        vscode.window.showErrorMessage(`Git-JetStyle: ${message}`);
+        this.view?.webview.postMessage({ type: 'busy', busy: false });
+      }
+    });
+  }
+
+  async focusTab(tab: 'commit' | 'branches'): Promise<void> {
+    this.pendingTab = tab;
+    await vscode.commands.executeCommand('gitJetStyle.mainView.focus');
+    if (this.view) {
+      this.view.webview.postMessage({ type: 'switchTab', tab, focusSearch: tab === 'branches' });
+      this.pendingTab = undefined;
+    }
+  }
+
+  private getFavorites(): string[] {
+    return this.context.globalState.get<string[]>(FAVORITES_KEY, []);
+  }
+
+  async refresh(): Promise<void> {
+    if (!this.view) {
+      return;
+    }
+    const git = this.getGitService();
+    if (!git || !(await git.isGitRepo())) {
+      this.view.badge = undefined;
+      this.view.webview.postMessage({
+        type: 'state',
+        isRepo: false,
+        files: [],
+        recentMessages: [],
+        branch: '',
+        branches: [],
+        favorites: [],
+        aheadBehind: { ahead: 0, behind: 0 },
+        fileViewMode: this.context.globalState.get<string>(VIEW_MODE_KEY, 'tree')
+      });
+      return;
+    }
+
+    const [files, recentMessages, branch, branches, aheadBehind] = await Promise.all([
+      git.getStatus(),
+      git.getRecentCommitMessages(15),
+      git.getCurrentBranch(),
+      git.getBranches(),
+      git.getAheadBehind()
+    ]);
+
+    this.view.badge =
+      files.length > 0
+        ? { value: files.length, tooltip: `${files.length} 个未提交的更改` }
+        : undefined;
+
+    this.view.webview.postMessage({
+      type: 'state',
+      isRepo: true,
+      files,
+      recentMessages,
+      branch,
+      branches,
+      favorites: this.getFavorites(),
+      aheadBehind,
+      fileViewMode: this.context.globalState.get<string>(VIEW_MODE_KEY, 'tree')
+    });
+  }
+
+  private getHtml(): string {
+    return /* html */ `<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<style>
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0;
+    padding: 0;
+    height: 100%;
+    font-family: var(--vscode-font-family);
+    font-size: var(--vscode-font-size, 13px);
+    color: var(--vscode-foreground);
+    background: var(--vscode-sideBar-background);
+    overflow: hidden;
+  }
+  .shell {
+    display: flex;
+    flex-direction: column;
+    height: 100vh;
+  }
+  /* Top Tab & Branch Switcher Bar */
+  .top-header {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    padding: 6px 8px 0;
+    border-bottom: 1px solid var(--vscode-panel-border, rgba(128,128,128,0.22));
+    flex-shrink: 0;
+  }
+  .tabs {
+    display: flex;
+    gap: 2px;
+  }
+  .tab-btn {
+    background: transparent;
+    border: none;
+    border-bottom: 2px solid transparent;
+    color: var(--vscode-foreground);
+    opacity: 0.7;
+    padding: 5px 10px 7px;
+    font-size: 12.5px;
+    font-weight: 500;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+  }
+  .tab-btn:hover { opacity: 1; }
+  .tab-btn.active {
+    opacity: 1;
+    font-weight: 600;
+    border-bottom-color: var(--vscode-focusBorder, #3574f0);
+  }
+  .tab-badge {
+    font-size: 10.5px;
+    padding: 0 5px;
+    border-radius: 8px;
+    background: var(--vscode-badge-background, #3574f0);
+    color: var(--vscode-badge-foreground, #fff);
+    line-height: 16px;
+  }
+  .spacer { flex: 1; }
+  .branch-pill {
+    font-size: 11.5px;
+    font-weight: 500;
+    padding: 3px 8px;
+    margin-bottom: 4px;
+    border-radius: 4px;
+    border: 1px solid transparent;
+    background: var(--vscode-badge-background, #3574f0);
+    color: var(--vscode-badge-foreground, #fff);
+    max-width: 145px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+  }
+  .branch-pill:hover { filter: brightness(1.08); }
+  .branch-pill.in-branches {
+    box-shadow: 0 0 0 1px var(--vscode-focusBorder, #3574f0);
+  }
+  .sync-wrap {
+    position: relative;
+    margin-bottom: 4px;
+  }
+  .sync-btn {
+    background: var(--vscode-button-secondaryBackground, rgba(128,128,128,0.14));
+    color: var(--vscode-foreground);
+    border: 1px solid var(--vscode-panel-border, rgba(128,128,128,0.28));
+    border-radius: 4px;
+    padding: 3px 6px;
+    font-size: 11.5px;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    white-space: nowrap;
+  }
+  .sync-btn:hover {
+    background: var(--vscode-toolbar-hoverBackground, rgba(128,128,128,0.22));
+  }
+  .sync-menu {
+    display: none;
+    position: absolute;
+    right: 0;
+    top: calc(100% + 4px);
+    min-width: 146px;
+    padding: 4px;
+    border-radius: 6px;
+    background: var(--vscode-menu-background, var(--vscode-editorWidget-background));
+    color: var(--vscode-menu-foreground, var(--vscode-foreground));
+    border: 1px solid var(--vscode-menu-border, rgba(128,128,128,0.32));
+    box-shadow: 0 6px 16px rgba(0,0,0,0.2);
+    z-index: 100;
+  }
+  .sync-menu.open { display: block; }
+  .sync-menu-item {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 6px 10px;
+    border-radius: 4px;
+    font-size: 12px;
+    cursor: pointer;
+    user-select: none;
+  }
+  .sync-menu-item:hover {
+    background: var(--vscode-menu-selectionBackground, #3574f0);
+    color: var(--vscode-menu-selectionForeground, #fff);
+  }
+  .sync-count {
+    font-size: 11px;
+    opacity: 0.7;
+  }
+
+  .pane {
+    display: none;
+    flex-direction: column;
+    flex: 1;
+    min-height: 0;
+  }
+  .pane.active { display: flex; }
+
+  /* Commit Pane */
+  .toolbar {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    padding: 5px 6px;
+    border-bottom: 1px solid var(--vscode-panel-border, rgba(128,128,128,0.18));
+    flex-shrink: 0;
+  }
+  .icon-btn {
+    background: transparent;
+    border: 1px solid transparent;
+    color: var(--vscode-icon-foreground, var(--vscode-foreground));
+    cursor: pointer;
+    padding: 3px 6px;
+    border-radius: 4px;
+    font-size: 12px;
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+  }
+  .icon-btn:hover {
+    background: var(--vscode-toolbar-hoverBackground, rgba(128,128,128,0.16));
+  }
+  .icon-btn.active-mode {
+    background: var(--vscode-list-activeSelectionBackground, rgba(53, 116, 240, 0.16));
+    color: var(--vscode-textLink-foreground, #1a66d1);
+    font-weight: 600;
+  }
+  .scroll-area {
+    flex: 1;
+    overflow-y: auto;
+    padding: 6px 4px 12px;
+  }
+  .conflict-box {
+    margin: 4px 6px 8px;
+    padding: 8px;
+    border-radius: 5px;
+    border: 1px solid rgba(241, 76, 76, 0.5);
+    background: rgba(241, 76, 76, 0.1);
+  }
+  .conflict-title {
+    font-weight: 600;
+    color: var(--vscode-errorForeground, #c93b3b);
+    margin-bottom: 6px;
+    font-size: 12px;
+  }
+  .conflict-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    padding: 3px 0;
+  }
+  .conflict-name {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 12px;
+  }
+  .merge-btn {
+    background: #c94f4f;
+    color: #fff;
+    border: none;
+    border-radius: 3px;
+    padding: 2px 8px;
+    font-size: 11px;
+    cursor: pointer;
+    flex-shrink: 0;
+  }
+  .merge-btn:hover { background: #e05d5d; }
+  .group-header {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 4px 8px;
+    border-radius: 4px;
+    background: var(--vscode-sideBarSectionHeader-background, rgba(128,128,128,0.12));
+    font-weight: 600;
+    margin: 0 4px 4px;
+    user-select: none;
+  }
+  .tree-row {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    padding: 3px 6px;
+    border-radius: 3px;
+    cursor: pointer;
+    user-select: none;
+  }
+  .tree-row:hover {
+    background: var(--vscode-list-hoverBackground, rgba(128,128,128,0.13));
+  }
+  .chevron {
+    width: 12px;
+    text-align: center;
+    font-size: 10px;
+    opacity: 0.7;
+    flex-shrink: 0;
+  }
+  .label {
+    flex: 1;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .compact-sep {
+    opacity: 0.45;
+    margin: 0 2px;
+  }
+  .list-dir {
+    opacity: 0.58;
+    font-size: 11.5px;
+    margin-left: 6px;
+  }
+  .status-badge {
+    font-size: 11px;
+    font-weight: 700;
+    width: 16px;
+    text-align: center;
+    flex-shrink: 0;
+  }
+  .st-modified { color: #2b7de9; }
+  .st-added, .st-untracked { color: #2e8b57; }
+  .st-deleted { color: #8c8c8c; text-decoration: line-through; }
+  .st-renamed { color: #b58900; }
+  .st-conflicted { color: var(--vscode-errorForeground, #c93b3b); }
+  .empty {
+    padding: 24px 12px;
+    text-align: center;
+    opacity: 0.6;
+    font-size: 12px;
+  }
+  .commit-footer {
+    border-top: 1px solid var(--vscode-panel-border, rgba(128,128,128,0.22));
+    padding: 8px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    background: var(--vscode-sideBar-background);
+    flex-shrink: 0;
+  }
+  .commit-options {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 12px;
+  }
+  .amend-label {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    cursor: pointer;
+    user-select: none;
+  }
+  .history-select {
+    background: var(--vscode-dropdown-background);
+    color: var(--vscode-dropdown-foreground);
+    border: 1px solid var(--vscode-dropdown-border, rgba(128,128,128,0.3));
+    border-radius: 3px;
+    padding: 2px 4px;
+    font-size: 11px;
+    max-width: 140px;
+  }
+  textarea {
+    width: 100%;
+    min-height: 74px;
+    resize: vertical;
+    background: var(--vscode-input-background);
+    color: var(--vscode-input-foreground);
+    border: 1px solid var(--vscode-input-border, rgba(128,128,128,0.3));
+    border-radius: 4px;
+    padding: 7px 8px;
+    font-family: var(--vscode-font-family);
+    font-size: 12.5px;
+    outline: none;
+  }
+  textarea:focus { border-color: var(--vscode-focusBorder, #3574f0); }
+  .btn-row { display: flex; gap: 6px; }
+  .btn-primary {
+    background: #3574f0;
+    color: #fff;
+    border: 1px solid #3574f0;
+    border-radius: 4px;
+    padding: 6px 14px;
+    font-size: 12.5px;
+    font-weight: 500;
+    cursor: pointer;
+  }
+  .btn-primary:hover { background: #2c68dc; }
+  .btn-primary:disabled, .btn-secondary:disabled { opacity: 0.5; cursor: not-allowed; }
+  .btn-secondary {
+    background: var(--vscode-button-secondaryBackground, rgba(128,128,128,0.16));
+    color: var(--vscode-button-secondaryForeground, var(--vscode-foreground));
+    border: 1px solid var(--vscode-panel-border, rgba(128,128,128,0.35));
+    border-radius: 4px;
+    padding: 6px 12px;
+    font-size: 12.5px;
+    cursor: pointer;
+  }
+  .btn-secondary:hover {
+    background: var(--vscode-button-secondaryHoverBackground, rgba(128,128,128,0.28));
+  }
+
+  /* Branches Pane */
+  .search-bar {
+    padding: 8px;
+    border-bottom: 1px solid var(--vscode-panel-border, rgba(128,128,128,0.18));
+    display: flex;
+    gap: 6px;
+    flex-shrink: 0;
+  }
+  .search-input {
+    flex: 1;
+    background: var(--vscode-input-background);
+    color: var(--vscode-input-foreground);
+    border: 1px solid var(--vscode-input-border, rgba(128,128,128,0.3));
+    border-radius: 4px;
+    padding: 5px 8px;
+    font-size: 12.5px;
+    outline: none;
+  }
+  .search-input:focus { border-color: var(--vscode-focusBorder, #3574f0); }
+  .quick-actions {
+    padding: 4px 6px;
+    border-bottom: 1px solid var(--vscode-panel-border, rgba(128,128,128,0.18));
+    flex-shrink: 0;
+  }
+  .action-item {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 4px 8px;
+    border-radius: 4px;
+    cursor: pointer;
+    font-size: 12px;
+  }
+  .action-item:hover {
+    background: var(--vscode-list-hoverBackground, rgba(128,128,128,0.14));
+  }
+  .section-title {
+    font-size: 11px;
+    font-weight: 600;
+    opacity: 0.65;
+    padding: 8px 10px 4px;
+    text-transform: uppercase;
+    letter-spacing: 0.4px;
+  }
+  .branch-row {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 4px 8px;
+    border-radius: 4px;
+    cursor: pointer;
+    user-select: none;
+  }
+  .branch-row:hover {
+    background: var(--vscode-list-hoverBackground, rgba(128,128,128,0.14));
+  }
+  .branch-row.selected {
+    background: var(--vscode-list-activeSelectionBackground, #3574f0);
+    color: var(--vscode-list-activeSelectionForeground, #fff);
+  }
+  .star {
+    cursor: pointer;
+    opacity: 0.45;
+    font-size: 12px;
+    width: 14px;
+    text-align: center;
+    flex-shrink: 0;
+  }
+  .star.fav { opacity: 1; color: #d4a017; }
+  .meta { font-size: 11px; opacity: 0.65; flex-shrink: 0; }
+  .current-tag { color: #d4a017; font-weight: 700; margin-right: 4px; }
+  .submenu {
+    margin: 4px 8px 8px 18px;
+    padding: 4px;
+    border-radius: 6px;
+    background: var(--vscode-menu-background, var(--vscode-editorWidget-background));
+    color: var(--vscode-menu-foreground, var(--vscode-foreground));
+    border: 1px solid var(--vscode-menu-border, rgba(128,128,128,0.3));
+    box-shadow: 0 4px 14px rgba(0,0,0,0.18);
+  }
+  .sub-item {
+    padding: 5px 10px;
+    border-radius: 4px;
+    cursor: pointer;
+    font-size: 12px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .sub-item:hover:not(.disabled) {
+    background: var(--vscode-menu-selectionBackground, #3574f0);
+    color: var(--vscode-menu-selectionForeground, #fff);
+  }
+  .sub-item.highlight {
+    font-weight: 600;
+    color: var(--vscode-textLink-foreground, #1a66d1);
+  }
+  .sub-item.highlight:hover { color: var(--vscode-menu-selectionForeground, #fff); }
+  .sub-item.danger { color: var(--vscode-errorForeground, #c93b3b); }
+  .sub-item.danger:hover { background: #c93b3b; color: #fff; }
+  .sub-item.disabled { opacity: 0.42; cursor: not-allowed; }
+  .shortcut { font-size: 11px; opacity: 0.55; }
+  .divider {
+    height: 1px;
+    margin: 4px 4px;
+    background: var(--vscode-menu-separatorBackground, rgba(128,128,128,0.22));
+  }
+</style>
+</head>
+<body>
+<div class="shell">
+  <!-- Unified Header: Tabs + Clickable Branch Toggle -->
+  <div class="top-header">
+    <div class="tabs">
+      <button class="tab-btn active" id="tabCommit">
+        <span>提交</span>
+        <span class="tab-badge" id="changeCountBadge" style="display:none;">0</span>
+      </button>
+      <button class="tab-btn" id="tabBranches">
+        <span>分支</span>
+      </button>
+    </div>
+    <span class="spacer"></span>
+    <div class="sync-wrap" id="syncWrap">
+      <button class="sync-btn" id="syncMenuBtn" title="拉取 / 推送 / 同步">⇅ ▾</button>
+      <div class="sync-menu" id="syncMenu">
+        <div class="sync-menu-item" id="menuPull"><span>⬇ 拉取 (Pull)</span><span class="sync-count" id="pullCount"></span></div>
+        <div class="sync-menu-item" id="menuPush"><span>⬆ 推送 (Push)</span><span class="sync-count" id="pushCount"></span></div>
+        <div class="divider"></div>
+        <div class="sync-menu-item" id="menuSync"><span>↻ 同步 (Sync)</span><span class="sync-count" id="syncCount"></span></div>
+      </div>
+    </div>
+    <button class="branch-pill" id="branchPill" title="点击切换「提交 / 分支」视图">- ▾</button>
+  </div>
+
+  <!-- Pane 1: Commit -->
+  <div class="pane active" id="paneCommit">
+    <div class="toolbar">
+      <button class="icon-btn" id="btnRefresh" title="刷新状态">↻ 刷新</button>
+      <button class="icon-btn" id="btnRevert" title="回滚已勾选的文件">↶ 回滚</button>
+      <span class="spacer"></span>
+      <button class="icon-btn active-mode" id="btnModeTree" title="树形视图（自动合并单层路径）">树形</button>
+      <button class="icon-btn" id="btnModeList" title="平铺列表视图">列表</button>
+      <button class="icon-btn" id="btnExpand" title="全部展开/折叠目录">⇅</button>
+    </div>
+
+    <div class="scroll-area" id="treeArea">
+      <div class="empty">正在加载 Git 状态...</div>
+    </div>
+
+    <div class="commit-footer">
+      <div class="commit-options">
+        <label class="amend-label">
+          <input type="checkbox" id="chkAmend" />
+          <span>修正 (Amend)</span>
+        </label>
+        <span class="spacer"></span>
+        <select class="history-select" id="historySelect" title="选择最近提交消息">
+          <option value="">历史消息...</option>
+        </select>
+      </div>
+      <textarea id="commitMsg" placeholder="提交消息 (Ctrl+Enter 提交)"></textarea>
+      <div class="btn-row">
+        <button class="btn-primary" id="btnCommit">提交</button>
+        <button class="btn-secondary" id="btnCommitPush">提交并推送...</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Pane 2: Branches -->
+  <div class="pane" id="paneBranches">
+    <div class="search-bar">
+      <input class="search-input" id="searchInput" placeholder="搜索分支和操作..." />
+    </div>
+    <div class="quick-actions">
+      <div class="action-item" id="actPull"><span>⬇ 更新项目... (Pull)</span></div>
+      <div class="action-item" id="actPush"><span>↗ 推送... (Push)</span></div>
+      <div class="action-item" id="actFetch"><span>↻ 获取远程分支 (Fetch)</span></div>
+      <div class="divider"></div>
+      <div class="action-item" id="actNew"><span>＋ 新建分支...</span></div>
+      <div class="action-item" id="actRev"><span>🏷 签出标记或修订...</span></div>
+    </div>
+    <div class="scroll-area" id="branchListArea">
+      <div class="empty">正在加载分支...</div>
+    </div>
+  </div>
+</div>
+
+<script>
+  const vscode = acquireVsCodeApi();
+
+  let activeTab = 'commit';
+  let fileViewMode = 'tree'; // 'tree' | 'list'
+  let isRepo = true;
+  let currentBranch = '';
+  let allFiles = [];
+  let branches = [];
+  let favorites = new Set();
+
+  let checkedSet = new Set();
+  let collapsedDirs = new Set();
+  let initializedSelection = false;
+
+  let selectedBranchKey = null;
+  let collapsedBranchFolders = new Set();
+
+  const tabCommit = document.getElementById('tabCommit');
+  const tabBranches = document.getElementById('tabBranches');
+  const changeCountBadge = document.getElementById('changeCountBadge');
+  const syncWrap = document.getElementById('syncWrap');
+  const syncMenuBtn = document.getElementById('syncMenuBtn');
+  const syncMenu = document.getElementById('syncMenu');
+  const pullCount = document.getElementById('pullCount');
+  const pushCount = document.getElementById('pushCount');
+  const syncCount = document.getElementById('syncCount');
+  const branchPill = document.getElementById('branchPill');
+  const paneCommit = document.getElementById('paneCommit');
+  const paneBranches = document.getElementById('paneBranches');
+
+  const btnModeTree = document.getElementById('btnModeTree');
+  const btnModeList = document.getElementById('btnModeList');
+  const btnExpand = document.getElementById('btnExpand');
+  const treeArea = document.getElementById('treeArea');
+  const chkAmend = document.getElementById('chkAmend');
+  const commitMsg = document.getElementById('commitMsg');
+  const historySelect = document.getElementById('historySelect');
+  const btnCommit = document.getElementById('btnCommit');
+  const btnCommitPush = document.getElementById('btnCommitPush');
+
+  const searchInput = document.getElementById('searchInput');
+  const branchListArea = document.getElementById('branchListArea');
+
+  function setActiveTab(tab, focusSearch = false) {
+    activeTab = tab;
+    tabCommit.classList.toggle('active', tab === 'commit');
+    tabBranches.classList.toggle('active', tab === 'branches');
+    paneCommit.classList.toggle('active', tab === 'commit');
+    paneBranches.classList.toggle('active', tab === 'branches');
+    branchPill.classList.toggle('in-branches', tab === 'branches');
+    if (tab === 'branches' && focusSearch) {
+      setTimeout(() => searchInput.focus(), 30);
+    }
+  }
+
+  tabCommit.addEventListener('click', () => setActiveTab('commit'));
+  tabBranches.addEventListener('click', () => setActiveTab('branches', true));
+  branchPill.addEventListener('click', () => {
+    syncMenu.classList.remove('open');
+    setActiveTab(activeTab === 'commit' ? 'branches' : 'commit', activeTab === 'commit');
+  });
+
+  syncMenuBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    syncMenu.classList.toggle('open');
+  });
+  document.addEventListener('click', (e) => {
+    if (!syncWrap.contains(e.target)) {
+      syncMenu.classList.remove('open');
+    }
+  });
+  document.getElementById('menuPull').addEventListener('click', () => {
+    syncMenu.classList.remove('open');
+    vscode.postMessage({ type: 'pull' });
+  });
+  document.getElementById('menuPush').addEventListener('click', () => {
+    syncMenu.classList.remove('open');
+    vscode.postMessage({ type: 'pushCurrent' });
+  });
+  document.getElementById('menuSync').addEventListener('click', () => {
+    syncMenu.classList.remove('open');
+    vscode.postMessage({ type: 'syncCurrent' });
+  });
+
+  function updateFileViewModeUI() {
+    btnModeTree.classList.toggle('active-mode', fileViewMode === 'tree');
+    btnModeList.classList.toggle('active-mode', fileViewMode === 'list');
+    btnExpand.style.display = fileViewMode === 'tree' ? '' : 'none';
+  }
+
+  btnModeTree.addEventListener('click', () => {
+    fileViewMode = 'tree';
+    updateFileViewModeUI();
+    vscode.postMessage({ type: 'setFileViewMode', mode: 'tree' });
+    renderCommitFiles();
+  });
+
+  btnModeList.addEventListener('click', () => {
+    fileViewMode = 'list';
+    updateFileViewModeUI();
+    vscode.postMessage({ type: 'setFileViewMode', mode: 'list' });
+    renderCommitFiles();
+  });
+
+  document.getElementById('btnRefresh').addEventListener('click', () => vscode.postMessage({ type: 'refresh' }));
+  document.getElementById('btnRevert').addEventListener('click', () => {
+    vscode.postMessage({ type: 'revert', files: Array.from(checkedSet) });
+  });
+  btnExpand.addEventListener('click', () => {
+    if (collapsedDirs.size > 0) {
+      collapsedDirs.clear();
+    } else {
+      const normal = allFiles.filter(f => f.status !== 'conflicted');
+      const compact = compactDirTree(buildDirTree(normal));
+      collectDirKeys(compact, collapsedDirs);
+    }
+    renderCommitFiles();
+  });
+
+  chkAmend.addEventListener('change', () => {
+    if (chkAmend.checked && !commitMsg.value.trim()) {
+      vscode.postMessage({ type: 'getLastCommitMessage' });
+    }
+  });
+  historySelect.addEventListener('change', () => {
+    if (historySelect.value) {
+      commitMsg.value = historySelect.value;
+      historySelect.value = '';
+    }
+  });
+
+  function doCommit(push) {
+    const message = commitMsg.value.trim();
+    const files = Array.from(checkedSet);
+    btnCommit.disabled = true;
+    btnCommitPush.disabled = true;
+    vscode.postMessage({ type: 'commit', files, message, amend: chkAmend.checked, push });
+  }
+  btnCommit.addEventListener('click', () => doCommit(false));
+  btnCommitPush.addEventListener('click', () => doCommit(true));
+  commitMsg.addEventListener('keydown', (e) => {
+    if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+      e.preventDefault();
+      doCommit(false);
+    }
+  });
+
+  document.getElementById('actPull').addEventListener('click', () => vscode.postMessage({ type: 'pull' }));
+  document.getElementById('actPush').addEventListener('click', () => vscode.postMessage({ type: 'pushCurrent' }));
+  document.getElementById('actFetch').addEventListener('click', () => vscode.postMessage({ type: 'fetch' }));
+  document.getElementById('actNew').addEventListener('click', () => vscode.postMessage({ type: 'createBranch' }));
+  document.getElementById('actRev').addEventListener('click', () => vscode.postMessage({ type: 'checkoutRevision' }));
+  searchInput.addEventListener('input', renderBranches);
+
+  window.addEventListener('message', (event) => {
+    const msg = event.data;
+    if (msg.type === 'switchTab') {
+      setActiveTab(msg.tab, !!msg.focusSearch);
+      return;
+    }
+    if (msg.type === 'state') {
+      btnCommit.disabled = false;
+      btnCommitPush.disabled = false;
+      isRepo = !!msg.isRepo;
+      if (msg.fileViewMode === 'list' || msg.fileViewMode === 'tree') {
+        fileViewMode = msg.fileViewMode;
+        updateFileViewModeUI();
+      }
+      if (!isRepo) {
+        branchPill.textContent = '非 Git 仓库';
+        changeCountBadge.style.display = 'none';
+        treeArea.innerHTML = '<div class="empty">当前工作区不是 Git 仓库</div>';
+        branchListArea.innerHTML = '<div class="empty">当前工作区不是 Git 仓库</div>';
+        return;
+      }
+
+      currentBranch = msg.branch || 'HEAD';
+      branchPill.textContent = currentBranch + ' ▾';
+      const ab = msg.aheadBehind || { ahead: 0, behind: 0 };
+      if (ab.behind > 0 || ab.ahead > 0) {
+        syncMenuBtn.textContent = ab.behind + '↓ ' + ab.ahead + '↑ ▾';
+      } else {
+        syncMenuBtn.textContent = '⇅ ▾';
+      }
+      pullCount.textContent = ab.behind > 0 ? ab.behind + '↓' : '';
+      pushCount.textContent = ab.ahead > 0 ? ab.ahead + '↑' : '';
+      syncCount.textContent = (ab.behind > 0 || ab.ahead > 0) ? (ab.behind + '↓ ' + ab.ahead + '↑') : '';
+      allFiles = msg.files || [];
+      branches = msg.branches || [];
+      favorites = new Set(msg.favorites || []);
+
+      if (allFiles.length > 0) {
+        changeCountBadge.textContent = String(allFiles.length);
+        changeCountBadge.style.display = 'inline-block';
+      } else {
+        changeCountBadge.style.display = 'none';
+      }
+
+      const normalFiles = allFiles.filter(f => f.status !== 'conflicted');
+      const existingPaths = new Set(normalFiles.map(f => f.path));
+      if (!initializedSelection) {
+        checkedSet = new Set(normalFiles.map(f => f.path));
+        initializedSelection = true;
+      } else {
+        for (const p of Array.from(checkedSet)) {
+          if (!existingPaths.has(p)) checkedSet.delete(p);
+        }
+        if (checkedSet.size === 0 && normalFiles.length > 0) {
+          for (const f of normalFiles) checkedSet.add(f.path);
+        }
+      }
+
+      historySelect.innerHTML = '<option value="">历史消息...</option>';
+      for (const m of (msg.recentMessages || [])) {
+        const opt = document.createElement('option');
+        opt.value = m;
+        opt.textContent = m.length > 36 ? m.slice(0, 36) + '...' : m;
+        historySelect.appendChild(opt);
+      }
+
+      renderCommitFiles();
+      renderBranches();
+    } else if (msg.type === 'lastCommitMessage') {
+      if (msg.message && !commitMsg.value.trim()) commitMsg.value = msg.message;
+    } else if (msg.type === 'commitSuccess') {
+      commitMsg.value = '';
+      chkAmend.checked = false;
+      btnCommit.disabled = false;
+      btnCommitPush.disabled = false;
+    } else if (msg.type === 'busy') {
+      btnCommit.disabled = !!msg.busy;
+      btnCommitPush.disabled = !!msg.busy;
+    }
+  });
+
+  // ===== Compact Folder Tree Builder (matches Screenshot 2!) =====
+  function buildDirTree(files) {
+    const root = { segments: [], path: '', dirs: new Map(), files: [] };
+    for (const f of files) {
+      const parts = f.path.split('/');
+      let cur = root;
+      let acc = '';
+      for (let i = 0; i < parts.length - 1; i++) {
+        const part = parts[i];
+        acc = acc ? acc + '/' + part : part;
+        if (!cur.dirs.has(part)) {
+          cur.dirs.set(part, { segments: [part], path: acc, dirs: new Map(), files: [] });
+        }
+        cur = cur.dirs.get(part);
+      }
+      cur.files.push(f);
+    }
+    return root;
+  }
+
+  function compactDirTree(node) {
+    const newDirs = new Map();
+    for (const [, child] of node.dirs) {
+      let cur = child;
+      const segs = [...cur.segments];
+      while (cur.files.length === 0 && cur.dirs.size === 1) {
+        const onlyChild = cur.dirs.values().next().value;
+        segs.push(...onlyChild.segments);
+        cur = onlyChild;
+      }
+      const compacted = compactDirTree(cur);
+      compacted.segments = segs;
+      newDirs.set(compacted.path, compacted);
+    }
+    return {
+      segments: node.segments,
+      path: node.path,
+      dirs: newDirs,
+      files: node.files
+    };
+  }
+
+  function collectDirKeys(node, outSet) {
+    for (const d of node.dirs.values()) {
+      outSet.add(d.path);
+      collectDirKeys(d, outSet);
+    }
+  }
+
+  function collectPaths(node) {
+    const out = node.files.map(f => f.path);
+    for (const d of node.dirs.values()) out.push(...collectPaths(d));
+    return out;
+  }
+
+  function statusLetter(st) {
+    switch (st) {
+      case 'modified': return 'M';
+      case 'added': return 'A';
+      case 'deleted': return 'D';
+      case 'renamed': return 'R';
+      case 'untracked': return 'U';
+      case 'conflicted': return '!';
+      default: return 'M';
+    }
+  }
+
+  function renderCommitFiles() {
+    treeArea.innerHTML = '';
+    const conflicts = allFiles.filter(f => f.status === 'conflicted');
+    const normal = allFiles.filter(f => f.status !== 'conflicted');
+
+    if (conflicts.length > 0) {
+      const box = document.createElement('div');
+      box.className = 'conflict-box';
+      const title = document.createElement('div');
+      title.className = 'conflict-title';
+      title.textContent = '⚠ 合并冲突 (' + conflicts.length + ')';
+      box.appendChild(title);
+
+      for (const cf of conflicts) {
+        const row = document.createElement('div');
+        row.className = 'conflict-row';
+        const name = document.createElement('span');
+        name.className = 'conflict-name';
+        name.title = cf.path;
+        name.textContent = cf.path;
+        const btn = document.createElement('button');
+        btn.className = 'merge-btn';
+        btn.textContent = '三方合并';
+        btn.addEventListener('click', () => vscode.postMessage({ type: 'openMerge', path: cf.path }));
+        row.appendChild(name);
+        row.appendChild(btn);
+        box.appendChild(row);
+      }
+      treeArea.appendChild(box);
+    }
+
+    const header = document.createElement('div');
+    header.className = 'group-header';
+    const rootChk = document.createElement('input');
+    rootChk.type = 'checkbox';
+    rootChk.checked = normal.length > 0 && checkedSet.size === normal.length;
+    rootChk.indeterminate = checkedSet.size > 0 && checkedSet.size < normal.length;
+    rootChk.addEventListener('change', () => {
+      checkedSet = rootChk.checked ? new Set(normal.map(f => f.path)) : new Set();
+      renderCommitFiles();
+    });
+    const hText = document.createElement('span');
+    hText.textContent = '更改 (' + normal.length + ')';
+    header.appendChild(rootChk);
+    header.appendChild(hText);
+    treeArea.appendChild(header);
+
+    if (normal.length === 0) {
+      const empty = document.createElement('div');
+      empty.className = 'empty';
+      empty.textContent = '工作区很干净，没有待提交的更改';
+      treeArea.appendChild(empty);
+      return;
+    }
+
+    if (fileViewMode === 'list') {
+      const sorted = [...normal].sort((a, b) => a.path.localeCompare(b.path));
+      for (const file of sorted) {
+        const parts = file.path.split('/');
+        const fileName = parts.pop();
+        const dirPath = parts.join('/');
+
+        const row = document.createElement('div');
+        row.className = 'tree-row';
+        row.style.paddingLeft = '10px';
+
+        const chk = document.createElement('input');
+        chk.type = 'checkbox';
+        chk.checked = checkedSet.has(file.path);
+        chk.addEventListener('click', (e) => e.stopPropagation());
+        chk.addEventListener('change', () => {
+          if (chk.checked) checkedSet.add(file.path);
+          else checkedSet.delete(file.path);
+          renderCommitFiles();
+        });
+
+        const label = document.createElement('span');
+        label.className = 'label';
+        label.title = file.path;
+        label.innerHTML = '<span class="st-' + file.status + '">' + esc(fileName) + '</span>'
+          + (dirPath ? '<span class="list-dir">' + esc(dirPath) + '</span>' : '');
+
+        const badge = document.createElement('span');
+        badge.className = 'status-badge st-' + file.status;
+        badge.textContent = statusLetter(file.status);
+
+        row.addEventListener('click', () => vscode.postMessage({ type: 'openDiff', path: file.path }));
+
+        row.appendChild(chk);
+        row.appendChild(label);
+        row.appendChild(badge);
+        treeArea.appendChild(row);
+      }
+      return;
+    }
+
+    const compactTree = compactDirTree(buildDirTree(normal));
+    renderCommitTreeNode(compactTree, 0);
+  }
+
+  function renderCommitTreeNode(node, depth) {
+    const dirs = Array.from(node.dirs.values()).sort((a, b) => a.path.localeCompare(b.path));
+    for (const dir of dirs) {
+      const paths = collectPaths(dir);
+      const checkedCount = paths.filter(p => checkedSet.has(p)).length;
+      const isCollapsed = collapsedDirs.has(dir.path);
+
+      const row = document.createElement('div');
+      row.className = 'tree-row';
+      row.style.paddingLeft = (6 + depth * 12) + 'px';
+
+      const chev = document.createElement('span');
+      chev.className = 'chevron';
+      chev.textContent = isCollapsed ? '▸' : '▾';
+
+      const chk = document.createElement('input');
+      chk.type = 'checkbox';
+      chk.checked = checkedCount === paths.length && paths.length > 0;
+      chk.indeterminate = checkedCount > 0 && checkedCount < paths.length;
+      chk.addEventListener('click', (e) => e.stopPropagation());
+      chk.addEventListener('change', () => {
+        for (const p of paths) {
+          if (chk.checked) checkedSet.add(p);
+          else checkedSet.delete(p);
+        }
+        renderCommitFiles();
+      });
+
+      const label = document.createElement('span');
+      label.className = 'label';
+      label.title = dir.path;
+      label.innerHTML = dir.segments.map(s => esc(s)).join('<span class="compact-sep">/</span>');
+
+      row.addEventListener('click', () => {
+        if (isCollapsed) collapsedDirs.delete(dir.path);
+        else collapsedDirs.add(dir.path);
+        renderCommitFiles();
+      });
+
+      row.appendChild(chev);
+      row.appendChild(chk);
+      row.appendChild(label);
+      treeArea.appendChild(row);
+
+      if (!isCollapsed) {
+        renderCommitTreeNode(dir, depth + 1);
+      }
+    }
+
+    const files = [...node.files].sort((a, b) => a.path.localeCompare(b.path));
+    for (const file of files) {
+      const fileName = file.path.split('/').pop();
+      const row = document.createElement('div');
+      row.className = 'tree-row';
+      row.style.paddingLeft = (18 + depth * 12) + 'px';
+
+      const chk = document.createElement('input');
+      chk.type = 'checkbox';
+      chk.checked = checkedSet.has(file.path);
+      chk.addEventListener('click', (e) => e.stopPropagation());
+      chk.addEventListener('change', () => {
+        if (chk.checked) checkedSet.add(file.path);
+        else checkedSet.delete(file.path);
+        renderCommitFiles();
+      });
+
+      const label = document.createElement('span');
+      label.className = 'label st-' + file.status;
+      label.title = file.path;
+      label.textContent = fileName;
+
+      const badge = document.createElement('span');
+      badge.className = 'status-badge st-' + file.status;
+      badge.textContent = statusLetter(file.status);
+
+      row.addEventListener('click', () => vscode.postMessage({ type: 'openDiff', path: file.path }));
+
+      row.appendChild(chk);
+      row.appendChild(label);
+      row.appendChild(badge);
+      treeArea.appendChild(row);
+    }
+  }
+
+  // ===== Branches Tab Renderer =====
+  function buildBranchFolderTree(items) {
+    const root = { name: '', fullPath: '', folders: new Map(), items: [] };
+    for (const item of items) {
+      const parts = item.name.split('/');
+      let cur = root;
+      let acc = '';
+      for (let i = 0; i < parts.length - 1; i++) {
+        const part = parts[i];
+        acc = acc ? acc + '/' + part : part;
+        if (!cur.folders.has(part)) {
+          cur.folders.set(part, { name: part, fullPath: acc, folders: new Map(), items: [] });
+        }
+        cur = cur.folders.get(part);
+      }
+      cur.items.push({ ...item, shortName: parts[parts.length - 1] });
+    }
+    return root;
+  }
+
+  function renderBranches() {
+    branchListArea.innerHTML = '';
+    const q = searchInput.value.trim().toLowerCase();
+    const filtered = q ? branches.filter(b => b.name.toLowerCase().includes(q)) : branches;
+
+    const local = filtered.filter(b => !b.isRemote);
+    const remote = filtered.filter(b => b.isRemote);
+
+    const pinned = local.filter(b => b.isCurrent || favorites.has(b.name));
+    if (pinned.length > 0 && !q) {
+      addSectionTitle('常用 / 收藏');
+      for (const b of pinned) renderBranchRow(b, 0, b.name, 'pin:' + b.name);
+    }
+
+    addSectionTitle('本地 (' + local.length + ')');
+    renderBranchFolderNode(buildBranchFolderTree(local), 0, 'local');
+
+    if (remote.length > 0) {
+      addSectionTitle('远程 (' + remote.length + ')');
+      renderBranchFolderNode(buildBranchFolderTree(remote), 0, 'remote');
+    }
+  }
+
+  function addSectionTitle(text) {
+    const div = document.createElement('div');
+    div.className = 'section-title';
+    div.textContent = text;
+    branchListArea.appendChild(div);
+  }
+
+  function renderBranchFolderNode(node, depth, prefix) {
+    const folders = Array.from(node.folders.values()).sort((a, b) => a.name.localeCompare(b.name));
+    for (const f of folders) {
+      const folderKey = prefix + ':' + f.fullPath;
+      const isCollapsed = collapsedBranchFolders.has(folderKey) && !searchInput.value.trim();
+
+      const row = document.createElement('div');
+      row.className = 'branch-row';
+      row.style.paddingLeft = (8 + depth * 12) + 'px';
+      row.innerHTML = '<span style="width:12px;opacity:.7">' + (isCollapsed ? '▸' : '▾') + '</span>'
+        + '<span class="label">📁 ' + esc(f.name) + '</span>';
+      row.addEventListener('click', () => {
+        if (isCollapsed) collapsedBranchFolders.delete(folderKey);
+        else collapsedBranchFolders.add(folderKey);
+        renderBranches();
+      });
+      branchListArea.appendChild(row);
+
+      if (!isCollapsed) renderBranchFolderNode(f, depth + 1, prefix);
+    }
+
+    for (const b of node.items) {
+      renderBranchRow(b, depth, b.shortName || b.name, prefix + ':' + b.name);
+    }
+  }
+
+  function renderBranchRow(branch, depth, displayName, uniqueKey) {
+    const isSelected = selectedBranchKey === uniqueKey;
+    const row = document.createElement('div');
+    row.className = 'branch-row' + (isSelected ? ' selected' : '');
+    row.style.paddingLeft = (8 + depth * 12) + 'px';
+
+    const star = document.createElement('span');
+    star.className = 'star' + (favorites.has(branch.name) ? ' fav' : '');
+    star.textContent = favorites.has(branch.name) ? '★' : '☆';
+    star.title = '收藏置顶';
+    star.addEventListener('click', (e) => {
+      e.stopPropagation();
+      vscode.postMessage({ type: 'toggleFavorite', branch: branch.name });
+    });
+
+    const nameSpan = document.createElement('span');
+    nameSpan.className = 'label';
+    nameSpan.title = branch.name + (branch.subject ? ' — ' + branch.subject : '');
+    nameSpan.innerHTML = (branch.isCurrent ? '<span class="current-tag">●</span>' : '') + esc(displayName);
+
+    const meta = document.createElement('span');
+    meta.className = 'meta';
+    meta.textContent = branch.upstream ? branch.upstream : (branch.commitDate || '');
+
+    row.appendChild(star);
+    row.appendChild(nameSpan);
+    row.appendChild(meta);
+
+    row.addEventListener('click', () => {
+      selectedBranchKey = isSelected ? null : uniqueKey;
+      renderBranches();
+    });
+
+    branchListArea.appendChild(row);
+    if (isSelected) branchListArea.appendChild(createBranchSubmenu(branch));
+  }
+
+  function createBranchSubmenu(branch) {
+    const menu = document.createElement('div');
+    menu.className = 'submenu';
+
+    const addItem = (label, onClick, opts = {}) => {
+      const item = document.createElement('div');
+      item.className = 'sub-item' + (opts.cls ? ' ' + opts.cls : '') + (opts.disabled ? ' disabled' : '');
+      const textSpan = document.createElement('span');
+      textSpan.textContent = label;
+      item.appendChild(textSpan);
+      if (opts.shortcut) {
+        const sc = document.createElement('span');
+        sc.className = 'shortcut';
+        sc.textContent = opts.shortcut;
+        item.appendChild(sc);
+      }
+      if (!opts.disabled) {
+        item.addEventListener('click', (e) => {
+          e.stopPropagation();
+          selectedBranchKey = null;
+          onClick();
+          renderBranches();
+        });
+      }
+      menu.appendChild(item);
+    };
+    const addDivider = () => {
+      const d = document.createElement('div');
+      d.className = 'divider';
+      menu.appendChild(d);
+    };
+
+    if (!branch.isCurrent) {
+      addItem('签出', () => vscode.postMessage({ type: 'checkout', branch: branch.name, isRemote: branch.isRemote }));
+    }
+    addItem("从 '" + branch.name + "' 新建分支...", () => vscode.postMessage({ type: 'createBranch', from: branch.name }));
+    if (!branch.isCurrent) {
+      addItem("签出并变基到 '" + currentBranch + "'", () => vscode.postMessage({ type: 'checkoutAndRebase', branch: branch.name, isRemote: branch.isRemote }));
+      addItem('签出并更新', () => vscode.postMessage({ type: 'checkoutAndUpdate', branch: branch.name, isRemote: branch.isRemote }), { disabled: !branch.isRemote && !branch.upstream });
+    }
+
+    addDivider();
+    if (!branch.isCurrent) {
+      addItem("与 '" + currentBranch + "' 比较", () => vscode.postMessage({ type: 'compareWithCurrent', branch: branch.name }));
+    }
+    addItem('显示与工作树的差异 (支持 << 合入代码)', () => vscode.postMessage({ type: 'compareWorkingTree', branch: branch.name }), { cls: 'highlight' });
+
+    addDivider();
+    if (!branch.isCurrent) {
+      addItem("将 '" + currentBranch + "' 变基到 '" + branch.name + "'", () => vscode.postMessage({ type: 'rebase', branch: branch.name }));
+      addItem("将 '" + branch.name + "' 合并到 '" + currentBranch + "' 中", () => vscode.postMessage({ type: 'merge', branch: branch.name }));
+    }
+    addItem("从 '" + branch.name + "' 新建工作树...", () => vscode.postMessage({ type: 'newWorktree', branch: branch.name }));
+
+    if (!branch.isRemote) {
+      addDivider();
+      addItem('更新', () => vscode.postMessage({ type: 'updateBranch', branch: branch.name, isCurrent: branch.isCurrent, upstream: branch.upstream }), { disabled: !branch.isCurrent && !branch.upstream });
+      addItem('推送...', () => vscode.postMessage({ type: 'push', branch: branch.name }));
+    }
+
+    addDivider();
+    if (!branch.isRemote) {
+      addItem('重命名...', () => vscode.postMessage({ type: 'rename', branch: branch.name }), { shortcut: 'F2' });
+    }
+    if (!branch.isCurrent) {
+      addItem(branch.isRemote ? '删除远程分支...' : '删除', () => vscode.postMessage({ type: 'delete', branch: branch.name, isRemote: branch.isRemote }), { cls: 'danger', shortcut: 'Delete' });
+    }
+
+    return menu;
+  }
+
+  function esc(s) {
+    return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  }
+
+  vscode.postMessage({ type: 'ready' });
+</script>
+</body>
+</html>`;
+  }
+}

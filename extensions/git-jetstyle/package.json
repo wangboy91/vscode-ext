@@ -1,0 +1,112 @@
+{
+  "name": "git-jetstyle",
+  "displayName": "Git-JetStyle",
+  "description": "Clean, JetBrains-style Git workflow for VS Code: branch tree popup, checkbox commit panel, cross-branch diff with << apply, and 3-way merge editor.",
+  "version": "0.2.2",
+  "publisher": "wangboy91",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/wangboy91/vscode-ext.git",
+    "directory": "extensions/git-jetstyle"
+  },
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "categories": [
+    "SCM Providers",
+    "Other"
+  ],
+  "keywords": [
+    "git",
+    "jetbrains",
+    "rider",
+    "idea",
+    "branch",
+    "diff",
+    "3-way merge",
+    "merge",
+    "commit"
+  ],
+  "icon": "media/icon.png",
+  "activationEvents": [
+    "onStartupFinished"
+  ],
+  "main": "./dist/extension.js",
+  "contributes": {
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "git-jetstyle",
+          "title": "Git-JetStyle",
+          "icon": "media/activity-icon.svg"
+        }
+      ]
+    },
+    "views": {
+      "git-jetstyle": [
+        {
+          "type": "webview",
+          "id": "gitJetStyle.mainView",
+          "name": "Git-JetStyle"
+        }
+      ]
+    },
+    "commands": [
+      {
+        "command": "gitJetStyle.openBranchesPopup",
+        "title": "Git-JetStyle: 打开分支树面板 (Branches)",
+        "icon": "$(git-branch)"
+      },
+      {
+        "command": "gitJetStyle.compareBranchWithWorkingTree",
+        "title": "Git-JetStyle: 显示分支与工作树的差异"
+      },
+      {
+        "command": "gitJetStyle.openThreeWayMerge",
+        "title": "Git-JetStyle: 打开左中右三方合并器 (3-Way Merge)",
+        "icon": "$(git-merge)"
+      },
+      {
+        "command": "gitJetStyle.refresh",
+        "title": "Git-JetStyle: 刷新 Git 状态",
+        "icon": "$(refresh)"
+      }
+    ],
+    "keybindings": [
+      {
+        "command": "gitJetStyle.openBranchesPopup",
+        "key": "ctrl+alt+b",
+        "mac": "cmd+alt+b"
+      }
+    ],
+    "menus": {
+      "editor/title": [
+        {
+          "command": "gitJetStyle.openThreeWayMerge",
+          "group": "navigation"
+        }
+      ],
+      "scm/resourceState/context": [
+        {
+          "command": "gitJetStyle.openThreeWayMerge",
+          "when": "scmProvider == git && scmResourceGroup == merge",
+          "group": "inline"
+        }
+      ]
+    }
+  },
+  "scripts": {
+    "compile": "node esbuild.js",
+    "watch": "node esbuild.js --watch",
+    "typecheck": "tsc --noEmit",
+    "package": "node esbuild.js --production && npx @vscode/vsce package"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "@types/vscode": "^1.85.0",
+    "@vscode/vsce": "^3.2.0",
+    "esbuild": "^0.24.0",
+    "typescript": "^5.7.0"
+  }
+}
