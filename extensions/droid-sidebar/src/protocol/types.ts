@@ -39,13 +39,20 @@ export interface DroidMcpSummary {
 
 export interface AttachedContext {
   id: string;
-  type: 'file' | 'selection';
+  type: 'file' | 'selection' | 'session';
   label: string;
   filePath: string;
   relativePath: string;
+  sessionId?: string;
   startLine?: number;
   endLine?: number;
   content?: string;
+}
+
+export interface FileSearchResultItem {
+  label: string;
+  relativePath: string;
+  filePath: string;
 }
 
 export interface ImageAttachment {
@@ -172,6 +179,7 @@ export type ExtensionToWebviewMessage =
   | { type: 'state'; payload: WebviewStateSnapshot }
   | { type: 'attachContext'; payload: AttachedContext }
   | { type: 'attachImages'; payload: ImageAttachment[] }
+  | { type: 'fileSearchResults'; query: string; files: FileSearchResultItem[] }
   | { type: 'focusInput' };
 
 export type WebviewToExtensionMessage =
@@ -190,6 +198,7 @@ export type WebviewToExtensionMessage =
   | { type: 'openDiff'; filePath: string }
   | { type: 'pickFiles' }
   | { type: 'pickImages' }
+  | { type: 'searchFiles'; query: string }
   | { type: 'openSettings' }
   | { type: 'refreshSessions' }
   | { type: 'restart' };

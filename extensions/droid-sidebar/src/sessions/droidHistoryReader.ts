@@ -343,3 +343,40 @@ export function loadLocalDroidSessionTimeline(sessionId: string): {
 
   return { title, items: items.slice(-250) };
 }
+
+export function formatSessionContextForPrompt(
+  sessionId: string,
+  fallbackTitle?: string,
+  maxChars = 10000
+): string {
+  const { title, items } = loadLocalDroidSessionTimeline(sessionId);
+  const resolvedTitle = title || fallbackTitle || sessionId;
+
+  const lines: string[] = [];
+  for (const item of items) {
+    if (item.kind === 'user' && item.text.trim()) {
+      lines.push(`[User]: ${item.text.trim()}`);
+    } else if (item.kind === 'assistant' && item.text.trim()) {
+      lines.push(`[Assistant]: ${item.text.trim()}`);
+    }
+  }
+
+  if (lines.length === 0) {
+    return `[Referenced Session: "${resolvedTitle}" (id: ${sessionId}) - no text messages found]`;
+  }
+
+  // Keep the most recent turns within maxChars so context stays focused
+  const kept: string[] = [];
+  let total = 0;
+  for (let i = lines.length - 1; i >= 0; i--) {
+    const entry = lines[i];
+    if (total + entry.length + 2 > maxChars && kept.length > 0) {
+      kept.unshift('... (earlier messages omitted) ...');
+      break;
+    }
+    kept.unshift(entry);
+    total += entry.length + 2;
+  }
+
+  return `[Referenced Session: "${resolvedTitle}" (id: ${sessionId})]\n${kept.join('\n\n')}\n[/Referenced Session]`;
+}

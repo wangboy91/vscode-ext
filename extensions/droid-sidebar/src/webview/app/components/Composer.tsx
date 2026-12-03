@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowUp,
   Square,
@@ -7,6 +7,7 @@ import {
   ImagePlus,
   X,
   FileCode2,
+  MessageSquare,
   Cpu,
   Shield,
   Brain,
@@ -17,7 +18,9 @@ import {
   AttachedContext,
   DroidModelInfo,
   DroidSessionSettings,
+  FileSearchResultItem,
   ImageAttachment,
+  SessionSummary,
 } from '../../../protocol/types';
 
 interface Props {
@@ -28,6 +31,9 @@ interface Props {
   activeEditor?: ActiveEditorInfo;
   attachments: AttachedContext[];
   images: ImageAttachment[];
+  sessions: SessionSummary[];
+  activeSessionId?: string;
+  fileSearchResults: FileSearchResultItem[];
   queuedMessages: Array<{ id?: string; text: string }>;
   onSend: (text: string) => void;
   onSteer: (text: string) => void;
@@ -35,6 +41,9 @@ interface Props {
   onInterrupt: () => void;
   onPickFiles: () => void;
   onPickImages: () => void;
+  onSearchFiles: (query: string) => void;
+  onRefreshSessions: () => void;
+  onAttachContext: (att: AttachedContext) => void;
   onAddImages: (images: ImageAttachment[]) => void;
   onRemoveImage: (id: string) => void;
   onAttachActiveFile: () => void;
@@ -46,6 +55,10 @@ interface Props {
   }) => void;
   inputRef: React.RefObject<HTMLTextAreaElement>;
 }
+
+type MentionCandidate =
+  | { kind: 'session'; id: string; title: string; updatedAt: number }
+  | { kind: 'file'; id: string; label: string; relativePath: string; filePath: string };
 
 const AUTONOMY_LABELS: Record<string, string> = {
   off: '手动审批 · 每次询问',
@@ -63,6 +76,18 @@ const REASONING_LABELS: Record<string, string> = {
   xhigh: '极高',
   max: '最大',
 };
+
+function formatRelativeTime(ts: number): string {
+  const diff = Math.max(0, Date.now() - ts);
+  const mins = Math.floor(diff / 60000);
+  if (mins < 1) return '刚刚';
+  if (mins < 60) return `${mins} 分钟前`;
+  const hours = Math.floor(mins / 60);
+  if (hours < 24) return `${hours} 小时前`;
+  const days = Math.floor(hours / 24);
+  if (days < 30) return `${days} 天前`;
+  return new Date(ts).toLocaleDateString();
+}
 
 function readFileAsImageAttachment(file: File): Promise<ImageAttachment | null> {
   return new Promise((resolve) => {
@@ -86,6 +111,15 @@ function readFileAsImageAttachment(file: File): Promise<ImageAttachment | null> 
   });
 }
 
+function detectMention(value: string, caret: number): { start: number; query: string } | null {
+  const before = value.slice(0, caret);
+  const match = before.match(/(^|\s)@([^\s@]*)$/);
+  if (!match) return null;
+  const atIndex = before.lastIndexOf('@');
+  if (atIndex < 0) return null;
+  return { start: atIndex, query: match[2] || '' };
+}
+
 export const Composer: React.FC<Props> = ({
   disabled,
   isBusy,
@@ -94,6 +128,9 @@ export const Composer: React.FC<Props> = ({
   activeEditor,
   attachments,
   images,
+  sessions,
+  activeSessionId,
+  fileSearchResults,
   queuedMessages,
   onSend,
   onSteer,
@@ -101,6 +138,9 @@ export const Composer: React.FC<Props> = ({
   onInterrupt,
   onPickFiles,
   onPickImages,
+  onSearchFiles,
+  onRefreshSessions,
+  onAttachContext,
   onAddImages,
   onRemoveImage,
   onAttachActiveFile,
@@ -110,7 +150,10 @@ export const Composer: React.FC<Props> = ({
 }) => {
   const [text, setText] = useState('');
   const [isDragOver, setIsDragOver] = useState(false);
+  const [mention, setMention] = useState<{ start: number; query: string } | null>(null);
+  const [mentionIdx, setMentionIdx] = useState(0);
   const composingRef = useRef(false);
+  const searchTimerRef = useRef<number | null>(null);
 
   const visibleModels = useMemo(() => {
     return availableModels.filter((m) => !m.deprecated || m.modelId === settings.modelId);
@@ -125,10 +168,90 @@ export const Composer: React.FC<Props> = ({
   const reasoningOptions = currentModel?.supportedReasoningEfforts || ['low', 'medium', 'high'];
   const autonomyOptions = settings.availableAutonomyLevels || ['off', 'low', 'medium', 'high'];
 
+  const mentionCandidates = useMemo<MentionCandidate[]>(() => {
+    if (!mention) return [];
+    const q = mention.query.trim().toLowerCase();
+
+    const sessionMatches: MentionCandidate[] = sessions
+      .filter((s) => s.id !== activeSessionId)
+      .filter((s) => !q || (s.title || '').toLowerCase().includes(q))
+      .slice(0, 6)
+      .map((s) => ({
+        kind: 'session',
+        id: `session:${s.id}`,
+        title: s.title || '未命名会话',
+        updatedAt: s.updatedAt,
+      }));
+
+    const fileMatches: MentionCandidate[] = fileSearchResults
+      .slice(0, 8)
+      .map((f) => ({
+        kind: 'file',
+        id: `file:${f.filePath}`,
+        label: f.label,
+        relativePath: f.relativePath,
+        filePath: f.filePath,
+      }));
+
+    return [...sessionMatches, ...fileMatches];
+  }, [mention, sessions, activeSessionId, fileSearchResults]);
+
+  useEffect(() => {
+    setMentionIdx(0);
+  }, [mention?.query, mentionCandidates.length]);
+
+  useEffect(() => {
+    if (!mention) return;
+    if (searchTimerRef.current) {
+      window.clearTimeout(searchTimerRef.current);
+    }
+    searchTimerRef.current = window.setTimeout(() => {
+      onSearchFiles(mention.query);
+    }, 100);
+    return () => {
+      if (searchTimerRef.current) {
+        window.clearTimeout(searchTimerRef.current);
+      }
+    };
+  }, [mention?.query, onSearchFiles]);
+
   const canSend = !disabled && (text.trim().length > 0 || images.length > 0);
+
+  const selectMentionCandidate = (cand: MentionCandidate) => {
+    if (!mention) return;
+    const caret = inputRef.current?.selectionStart ?? text.length;
+    const before = text.slice(0, mention.start);
+    const after = text.slice(caret);
+    const nextText = `${before}${after}`.replace(/^\s+/, before ? before : '');
+    setText(nextText);
+    setMention(null);
+
+    if (cand.kind === 'session') {
+      const sessionId = cand.id.replace(/^session:/, '');
+      onAttachContext({
+        id: cand.id,
+        type: 'session',
+        label: cand.title,
+        sessionId,
+        filePath: '',
+        relativePath: `会话: ${cand.title}`,
+      });
+    } else {
+      onAttachContext({
+        id: cand.id,
+        type: 'file',
+        label: cand.label,
+        filePath: cand.filePath,
+        relativePath: cand.relativePath,
+      });
+    }
+
+    setTimeout(() => inputRef.current?.focus(), 20);
+  };
 
   const handleSubmit = (steerNow = false) => {
     if (!canSend) return;
+    setMention(null);
     if (steerNow && isBusy) {
       onSteer(text.trim());
     } else {
@@ -141,6 +264,34 @@ export const Composer: React.FC<Props> = ({
   };
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    if (mention && mentionCandidates.length > 0 && !composingRef.current) {
+      if (e.key === 'ArrowDown') {
+        e.preventDefault();
+        setMentionIdx((i) => (i + 1) % mentionCandidates.length);
+        return;
+      }
+      if (e.key === 'ArrowUp') {
+        e.preventDefault();
+        setMentionIdx((i) => (i - 1 + mentionCandidates.length) % mentionCandidates.length);
+        return;
+      }
+      if (e.key === 'Enter' || e.key === 'Tab') {
+        e.preventDefault();
+        const picked = mentionCandidates[mentionIdx] || mentionCandidates[0];
+        if (picked) selectMentionCandidate(picked);
+        return;
+      }
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        setMention(null);
+        return;
+      }
+    } else if (mention && e.key === 'Escape') {
+      e.preventDefault();
+      setMention(null);
+      return;
+    }
+
     if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && isBusy && !composingRef.current) {
       e.preventDefault();
       handleSubmit(true);
@@ -153,10 +304,18 @@ export const Composer: React.FC<Props> = ({
   };
 
   const handleInput = (e: React.ChangeEvent<HTMLTextAreaElement>) => {
-    setText(e.target.value);
+    const val = e.target.value;
+    setText(val);
     const el = e.target;
     el.style.height = 'auto';
     el.style.height = `${Math.min(el.scrollHeight, 160)}px`;
+
+    const caret = el.selectionStart ?? val.length;
+    const detected = detectMention(val, caret);
+    if (detected && !mention) {
+      onRefreshSessions();
+    }
+    setMention(detected);
   };
 
   const processImageFiles = async (files: File[]) => {
@@ -208,8 +367,71 @@ export const Composer: React.FC<Props> = ({
     !!activeEditor &&
     attachments.some((a) => a.type === 'file' && a.filePath === activeEditor.filePath);
 
+  const sessionCandidates = mentionCandidates.filter((c) => c.kind === 'session');
+  const fileCandidates = mentionCandidates.filter((c) => c.kind === 'file');
+
   return (
     <div className="composer-container">
+      {mention && (
+        <div className="mention-popover">
+          {mentionCandidates.length === 0 ? (
+            <div className="mention-empty">输入关键词以筛选历史会话或工作区文件...</div>
+          ) : (
+            <>
+              {sessionCandidates.length > 0 && (
+                <div className="mention-section">
+                  <div className="mention-section-title">历史会话（带入上下文）</div>
+                  {sessionCandidates.map((cand) => {
+                    if (cand.kind !== 'session') return null;
+                    const globalIdx = mentionCandidates.indexOf(cand);
+                    return (
+                      <button
+                        key={cand.id}
+                        type="button"
+                        className={`mention-row ${globalIdx === mentionIdx ? 'is-active' : ''}`}
+                        onMouseDown={(e) => {
+                          e.preventDefault();
+                          selectMentionCandidate(cand);
+                        }}
+                      >
+                        <MessageSquare size={12} className="mention-row-icon" />
+                        <span className="mention-row-label">{cand.title}</span>
+                        <span className="mention-row-meta">{formatRelativeTime(cand.updatedAt)}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+
+              {fileCandidates.length > 0 && (
+                <div className="mention-section">
+                  <div className="mention-section-title">工作区文件</div>
+                  {fileCandidates.map((cand) => {
+                    if (cand.kind !== 'file') return null;
+                    const globalIdx = mentionCandidates.indexOf(cand);
+                    return (
+                      <button
+                        key={cand.id}
+                        type="button"
+                        className={`mention-row ${globalIdx === mentionIdx ? 'is-active' : ''}`}
+                        onMouseDown={(e) => {
+                          e.preventDefault();
+                          selectMentionCandidate(cand);
+                        }}
+                      >
+                        <FileCode2 size={12} className="mention-row-icon" />
+                        <span className="mention-row-label">{cand.label}</span>
+                        <span className="mention-row-meta">{cand.relativePath}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </>
+          )}
+        </div>
+      )}
+
       {queuedMessages.length > 0 && (
         <div className="queued-banner">
           <div className="queued-header">
@@ -257,8 +479,12 @@ export const Composer: React.FC<Props> = ({
         )}
 
         {attachments.map((att) => (
-          <span key={att.id} className="context-chip" title={att.relativePath}>
-            <FileCode2 size={11} />
+          <span
+            key={att.id}
+            className={`context-chip ${att.type === 'session' ? 'is-session-chip' : ''}`}
+            title={att.relativePath}
+          >
+            {att.type === 'session' ? <MessageSquare size={11} /> : <FileCode2 size={11} />}
             <span className="context-chip-label">{att.label}</span>
             <button
               type="button"
@@ -306,8 +532,8 @@ export const Composer: React.FC<Props> = ({
           disabled={disabled}
           placeholder={
             isBusy
-              ? '输入后续指令：Enter 排队等待，Ctrl+Enter 立即插队执行...'
-              : '向 Droid 下达任务，支持 Ctrl+V 粘贴截图，Enter 发送...'
+              ? '输入后续指令：Enter 排队，Ctrl+Enter 立即插队，输入 @ 引用会话或文件...'
+              : '向 Droid 下达任务，输入 @ 引用其他会话/文件，Ctrl+V 粘贴截图...'
           }
           onChange={handleInput}
           onKeyDown={handleKeyDown}

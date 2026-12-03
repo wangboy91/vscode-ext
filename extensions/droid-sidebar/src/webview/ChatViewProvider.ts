@@ -21,6 +21,7 @@ import {
 } from '../protocol/types';
 import { SessionStore } from '../sessions/sessionStore';
 import {
+  formatSessionContextForPrompt,
   listLocalDroidSessions,
   loadLocalDroidSessionTimeline,
 } from '../sessions/droidHistoryReader';
@@ -500,6 +501,11 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
         break;
       }
 
+      case 'searchFiles': {
+        await this.searchWorkspaceFiles(msg.query);
+        break;
+      }
+
       case 'openSettings': {
         await vscode.commands.executeCommand('workbench.action.openSettings', 'droidSidebar');
         break;
@@ -537,6 +543,9 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
     let finalPrompt = effectiveText;
     if (attachments && attachments.length > 0) {
       const blocks = attachments.map((att) => {
+        if (att.type === 'session' && att.sessionId) {
+          return formatSessionContextForPrompt(att.sessionId, att.label);
+        }
         if (att.type === 'selection' && att.content) {
           return `[Context: ${att.relativePath} L${att.startLine}-${att.endLine}]\n\`\`\`\n${att.content}\n\`\`\``;
         }
@@ -1273,6 +1282,30 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
     if (payload.length > 0) {
       this.postMessage({ type: 'attachImages', payload });
     }
+  }
+
+  private async searchWorkspaceFiles(query: string): Promise<void> {
+    const q = (query || '').trim().toLowerCase();
+    const glob = q ? `**/*${q.replace(/[*?[\]{}]/g, '')}*` : '**/*';
+    const exclude = '{**/node_modules/**,**/.git/**,**/dist/**,**/.next/**,**/__pycache__/**}';
+    let uris = await vscode.workspace.findFiles(glob, exclude, 40);
+    if (uris.length === 0 && q) {
+      // Fallback: broader search + substring filter on relative path
+      const all = await vscode.workspace.findFiles('**/*', exclude, 200);
+      uris = all
+        .filter((u) =>
+          vscode.workspace.asRelativePath(u, false).toLowerCase().includes(q)
+        )
+        .slice(0, 25);
+    }
+
+    const files = uris.slice(0, 20).map((uri) => ({
+      label: path.basename(uri.fsPath),
+      relativePath: vscode.workspace.asRelativePath(uri, false),
+      filePath: uri.fsPath,
+    }));
+
+    this.postMessage({ type: 'fileSearchResults', query, files });
   }
 
   private getMergedSessions(cwd: string) {

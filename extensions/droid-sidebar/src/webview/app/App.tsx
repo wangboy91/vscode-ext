@@ -3,6 +3,7 @@ import { Loader2, AlertCircle, RotateCw } from 'lucide-react';
 import {
   AttachedContext,
   ExtensionToWebviewMessage,
+  FileSearchResultItem,
   ImageAttachment,
   WebviewStateSnapshot,
 } from '../../protocol/types';
@@ -32,6 +33,7 @@ export const App: React.FC = () => {
   const [historyOpen, setHistoryOpen] = useState(false);
   const [attachments, setAttachments] = useState<AttachedContext[]>([]);
   const [images, setImages] = useState<ImageAttachment[]>([]);
+  const [fileSearchResults, setFileSearchResults] = useState<FileSearchResultItem[]>([]);
   const inputRef = useRef<HTMLTextAreaElement>(null);
 
   useEffect(() => {
@@ -51,6 +53,8 @@ export const App: React.FC = () => {
       } else if (msg.type === 'attachImages') {
         setImages((prev) => [...prev, ...msg.payload]);
         inputRef.current?.focus();
+      } else if (msg.type === 'fileSearchResults') {
+        setFileSearchResults(msg.files);
       } else if (msg.type === 'focusInput') {
         setHistoryOpen(false);
         setTimeout(() => inputRef.current?.focus(), 50);
@@ -211,6 +215,9 @@ export const App: React.FC = () => {
         activeEditor={state.activeEditor}
         attachments={attachments}
         images={images}
+        sessions={state.sessions}
+        activeSessionId={state.sessionId}
+        fileSearchResults={fileSearchResults}
         queuedMessages={state.queuedMessages}
         onSend={handleSend}
         onSteer={handleSteer}
@@ -220,6 +227,15 @@ export const App: React.FC = () => {
         onInterrupt={() => vscode.postMessage({ type: 'interrupt' })}
         onPickFiles={() => vscode.postMessage({ type: 'pickFiles' })}
         onPickImages={() => vscode.postMessage({ type: 'pickImages' })}
+        onSearchFiles={(query) =>
+          vscode.postMessage({ type: 'searchFiles', query })
+        }
+        onRefreshSessions={() => vscode.postMessage({ type: 'refreshSessions' })}
+        onAttachContext={(att) =>
+          setAttachments((prev) =>
+            prev.some((a) => a.id === att.id) ? prev : [...prev, att]
+          )
+        }
         onAddImages={(added) => setImages((prev) => [...prev, ...added])}
         onRemoveImage={(id) =>
           setImages((prev) => prev.filter((img) => img.id !== id))

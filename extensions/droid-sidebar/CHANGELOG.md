@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.9
+
+- Added `@` mention autocomplete popover in the composer to reference **other Droid sessions** (automatically injects their conversation context from `~/.factory/sessions/` into the current prompt) as well as **workspace files**, with full keyboard navigation (`↑`/`↓`/`Enter`/`Tab`/`Esc`).
+
 ## 0.1.8
 
 - Added **Steer (立即插队)** alongside **Queue (排队等待)** while Droid is working: press `Enter` (or click `↑`) to queue after the current turn, or press `Ctrl+Enter` (or click `⚡ 插队`) to interrupt and immediately execute your new instruction.
