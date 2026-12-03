@@ -1395,15 +1395,22 @@ export class MainViewProvider implements vscode.WebviewViewProvider {
   .star.fav { opacity: 1; color: #d4a017; }
   .meta { font-size: 11px; opacity: 0.65; flex-shrink: 0; }
   .current-tag { color: #d4a017; font-weight: 700; margin-right: 4px; }
-  .submenu {
-    margin: 4px 8px 8px 18px;
+  .branch-ctx-menu {
+    display: none;
+    position: fixed;
+    min-width: 210px;
+    max-width: 270px;
+    max-height: calc(100vh - 16px);
+    overflow-y: auto;
     padding: 4px;
     border-radius: 6px;
     background: var(--vscode-menu-background, var(--vscode-editorWidget-background));
     color: var(--vscode-menu-foreground, var(--vscode-foreground));
-    border: 1px solid var(--vscode-menu-border, rgba(128,128,128,0.3));
-    box-shadow: 0 4px 14px rgba(0,0,0,0.18);
+    border: 1px solid var(--vscode-menu-border, rgba(128,128,128,0.35));
+    box-shadow: 0 6px 18px rgba(0,0,0,0.24);
+    z-index: 999;
   }
+  .branch-ctx-menu.open { display: block; }
   .sub-item {
     padding: 5px 10px;
     border-radius: 4px;
@@ -1644,6 +1651,8 @@ export class MainViewProvider implements vscode.WebviewViewProvider {
   </div>
 </div>
 
+<div class="branch-ctx-menu" id="branchCtxMenu"></div>
+
 <script>
   const vscode = acquireVsCodeApi();
 
@@ -1716,6 +1725,7 @@ export class MainViewProvider implements vscode.WebviewViewProvider {
 
   const searchInput = document.getElementById('searchInput');
   const branchListArea = document.getElementById('branchListArea');
+  const branchCtxMenu = document.getElementById('branchCtxMenu');
 
   function setActiveTab(tab, focusSearch = false) {
     activeTab = tab;
@@ -1780,6 +1790,15 @@ export class MainViewProvider implements vscode.WebviewViewProvider {
   });
   document.addEventListener('click', (e) => {
     if (!syncWrap.contains(e.target)) {
+      syncMenu.classList.remove('open');
+    }
+    if (!branchCtxMenu.contains(e.target)) {
+      branchCtxMenu.classList.remove('open');
+    }
+  });
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') {
+      branchCtxMenu.classList.remove('open');
       syncMenu.classList.remove('open');
     }
   });
@@ -2376,17 +2395,24 @@ export class MainViewProvider implements vscode.WebviewViewProvider {
     row.appendChild(meta);
 
     row.addEventListener('click', () => {
-      selectedBranchKey = isSelected ? null : uniqueKey;
+      selectedBranchKey = uniqueKey;
+      branchCtxMenu.classList.remove('open');
       renderBranches();
     });
 
+    row.addEventListener('contextmenu', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      selectedBranchKey = uniqueKey;
+      renderBranches();
+      openBranchContextMenu(e.clientX, e.clientY, branch);
+    });
+
     branchListArea.appendChild(row);
-    if (isSelected) branchListArea.appendChild(createBranchSubmenu(branch));
   }
 
-  function createBranchSubmenu(branch) {
-    const menu = document.createElement('div');
-    menu.className = 'submenu';
+  function openBranchContextMenu(x, y, branch) {
+    branchCtxMenu.innerHTML = '';
 
     const addItem = (label, onClick, opts = {}) => {
       const item = document.createElement('div');
@@ -2403,17 +2429,16 @@ export class MainViewProvider implements vscode.WebviewViewProvider {
       if (!opts.disabled) {
         item.addEventListener('click', (e) => {
           e.stopPropagation();
-          selectedBranchKey = null;
+          branchCtxMenu.classList.remove('open');
           onClick();
-          renderBranches();
         });
       }
-      menu.appendChild(item);
+      branchCtxMenu.appendChild(item);
     };
     const addDivider = () => {
       const d = document.createElement('div');
       d.className = 'divider';
-      menu.appendChild(d);
+      branchCtxMenu.appendChild(d);
     };
 
     if (!branch.isCurrent) {
@@ -2452,7 +2477,13 @@ export class MainViewProvider implements vscode.WebviewViewProvider {
       addItem(branch.isRemote ? '删除远程分支...' : '删除', () => vscode.postMessage({ type: 'delete', branch: branch.name, isRemote: branch.isRemote }), { cls: 'danger', shortcut: 'Delete' });
     }
 
-    return menu;
+    branchCtxMenu.classList.add('open');
+    // Measure and clamp within viewport
+    const rect = branchCtxMenu.getBoundingClientRect();
+    const left = Math.max(6, Math.min(x, window.innerWidth - rect.width - 8));
+    const top = Math.max(6, Math.min(y, window.innerHeight - rect.height - 8));
+    branchCtxMenu.style.left = left + 'px';
+    branchCtxMenu.style.top = top + 'px';
   }
 
   function renderSubrepos() {

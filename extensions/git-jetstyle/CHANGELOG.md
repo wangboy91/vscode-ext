@@ -2,6 +2,11 @@
 
 All notable changes to **Git-JetStyle** will be documented in this file.
 
+## [0.2.19] - 2026-12-03
+
+### Improved
+- **分支操作菜单改为鼠标右键悬浮弹出**：左键仅选中高亮分支不再撑开列表，鼠标右键在光标处直接弹出完整分支操作菜单（自动防溢出屏幕边缘，点击空白处或按 `Esc` 关闭）。
+
 ## [0.2.18] - 2026-12-03
 
 ### Improved
