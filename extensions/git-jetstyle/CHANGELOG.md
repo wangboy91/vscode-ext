@@ -2,6 +2,12 @@
 
 All notable changes to **Git-JetStyle** will be documented in this file.
 
+## [0.2.18] - 2026-12-03
+
+### Improved
+- **升级 Git 提交历史分支线图（DAG Graph）**：
+  - 彻底修复旧版折断短竖线问题，改为完整的**多轨道贯穿直线 + 丝滑三次贝塞尔曲线（分叉 / 合并连线）**，普通提交为实心节点、合并提交为空心环节点，完全对齐 JetBrains 分支图观感。
+
 ## [0.2.17] - 2026-12-03
 
 ### Fixed

@@ -368,7 +368,6 @@ export class HistoryViewProvider implements vscode.WebviewViewProvider {
     gap: 6px;
     cursor: pointer;
     user-select: none;
-    border-bottom: 1px solid rgba(128,128,128,0.06);
   }
   .commit-row:hover { background: var(--vscode-list-hoverBackground, rgba(128,128,128,0.12)); }
   .commit-row.selected {
@@ -380,6 +379,10 @@ export class HistoryViewProvider implements vscode.WebviewViewProvider {
     height: 24px;
     display: flex;
     align-items: center;
+  }
+  .graph-cell svg {
+    display: block;
+    overflow: visible;
   }
   .ref-pill {
     font-size: 10.5px;
@@ -632,38 +635,147 @@ export class HistoryViewProvider implements vscode.WebviewViewProvider {
     }
   }
 
-  // Lightweight deterministic lane layout for SVG commit graph
-  const LANE_COLORS = ['#3574f0', '#2ea043', '#d29922', '#a371f7', '#e5534b', '#39c5cf'];
+  // Proper Git DAG lane & Bézier curve layout (continuous rails + fork/merge curves)
+  const LANE_COLORS = ['#3574f0', '#2ea043', '#d29922', '#a371f7', '#e5534b', '#00a8b5', '#db61a2'];
+  const LANE_STEP = 14;
+  const ROW_H = 24;
+  const MID_Y = 12;
 
-  function computeLanes(list) {
-    const active = [];
-    return list.map((c) => {
-      let lane = active.indexOf(c.hash);
-      if (lane === -1) {
-        lane = active.length;
-        active.push(c.hash);
+  function laneX(col) {
+    return 10 + col * LANE_STEP;
+  }
+
+  function computeGraphRows(list) {
+    // lanes[i] = { hash, colorIdx } | null
+    const lanes = [];
+    let nextColor = 0;
+
+    const allocLane = (hash, preferredColor) => {
+      const freeIdx = lanes.indexOf(null);
+      const colorIdx = typeof preferredColor === 'number' ? preferredColor : (nextColor++ % LANE_COLORS.length);
+      const slot = { hash, colorIdx };
+      if (freeIdx !== -1) {
+        lanes[freeIdx] = slot;
+        return freeIdx;
       }
-      const before = [...active];
-      const nextParents = c.parents || [];
-      if (nextParents.length === 0) {
-        active.splice(lane, 1);
-      } else {
-        active[lane] = nextParents[0];
-        for (let i = 1; i < nextParents.length; i++) {
-          if (!active.includes(nextParents[i])) {
-            active.splice(lane + i, 0, nextParents[i]);
-          }
+      lanes.push(slot);
+      return lanes.length - 1;
+    };
+
+    const trimLanes = () => {
+      while (lanes.length > 0 && lanes[lanes.length - 1] === null) {
+        lanes.pop();
+      }
+    };
+
+    let globalMaxCols = 1;
+    const rows = list.map((c) => {
+      const before = lanes.map((s) => (s ? { ...s } : null));
+      const matchingCols = [];
+      for (let i = 0; i < before.length; i++) {
+        if (before[i] && before[i].hash === c.hash) {
+          matchingCols.push(i);
         }
       }
-      // Deduplicate active lanes
-      const dedup = [];
-      for (const h of active) {
-        if (!dedup.includes(h)) dedup.push(h);
+
+      let col;
+      let nodeColorIdx;
+      let hasTopIncoming = false;
+
+      if (matchingCols.length > 0) {
+        col = matchingCols[0];
+        nodeColorIdx = before[col].colorIdx;
+        hasTopIncoming = true;
+      } else {
+        col = allocLane(c.hash);
+        nodeColorIdx = lanes[col].colorIdx;
+        hasTopIncoming = false;
       }
-      active.length = 0;
-      active.push(...dedup);
-      return { lane, color: LANE_COLORS[lane % LANE_COLORS.length], maxCols: Math.max(before.length, active.length, lane + 1), isMerge: nextParents.length > 1 };
+
+      const paths = [];
+
+      // 1. Incoming top lines & pass-through rails
+      for (let i = 0; i < before.length; i++) {
+        const slot = before[i];
+        if (!slot) continue;
+        const color = LANE_COLORS[slot.colorIdx % LANE_COLORS.length];
+        if (slot.hash === c.hash) {
+          if (i === col) {
+            paths.push({ d: 'M ' + laneX(col) + ' 0 L ' + laneX(col) + ' ' + MID_Y, color });
+          } else {
+            // Converging branch into this commit
+            const x1 = laneX(i);
+            const x2 = laneX(col);
+            paths.push({
+              d: 'M ' + x1 + ' 0 C ' + x1 + ' ' + (MID_Y * 0.7) + ', ' + x2 + ' ' + (MID_Y * 0.3) + ', ' + x2 + ' ' + MID_Y,
+              color
+            });
+            lanes[i] = null;
+          }
+        } else {
+          // Continuous pass-through rail from top to bottom
+          paths.push({ d: 'M ' + laneX(i) + ' 0 L ' + laneX(i) + ' ' + ROW_H, color });
+        }
+      }
+
+      // 2. Outgoing bottom lines to parents
+      const parents = c.parents || [];
+      if (parents.length === 0) {
+        lanes[col] = null;
+      } else {
+        // Primary parent stays on col (or merges into an existing lane if already tracked)
+        const p0 = parents[0];
+        const existingP0 = lanes.findIndex((s, idx) => idx !== col && s && s.hash === p0);
+        if (existingP0 !== -1) {
+          const x1 = laneX(col);
+          const x2 = laneX(existingP0);
+          paths.push({
+            d: 'M ' + x1 + ' ' + MID_Y + ' C ' + x1 + ' ' + (MID_Y + 8) + ', ' + x2 + ' ' + (MID_Y + 4) + ', ' + x2 + ' ' + ROW_H,
+            color: LANE_COLORS[nodeColorIdx % LANE_COLORS.length]
+          });
+          lanes[col] = null;
+        } else {
+          lanes[col] = { hash: p0, colorIdx: nodeColorIdx };
+          paths.push({
+            d: 'M ' + laneX(col) + ' ' + MID_Y + ' L ' + laneX(col) + ' ' + ROW_H,
+            color: LANE_COLORS[nodeColorIdx % LANE_COLORS.length]
+          });
+        }
+
+        // Secondary merge parents branch out with smooth Bézier curves
+        for (let k = 1; k < parents.length; k++) {
+          const pk = parents[k];
+          let targetCol = lanes.findIndex((s) => s && s.hash === pk);
+          let curveColorIdx;
+          if (targetCol !== -1) {
+            curveColorIdx = lanes[targetCol].colorIdx;
+          } else {
+            targetCol = allocLane(pk);
+            curveColorIdx = lanes[targetCol].colorIdx;
+          }
+          const x1 = laneX(col);
+          const x2 = laneX(targetCol);
+          paths.push({
+            d: 'M ' + x1 + ' ' + MID_Y + ' C ' + x1 + ' ' + (MID_Y + 8) + ', ' + x2 + ' ' + (MID_Y + 4) + ', ' + x2 + ' ' + ROW_H,
+            color: LANE_COLORS[curveColorIdx % LANE_COLORS.length]
+          });
+        }
+      }
+
+      trimLanes();
+      const rowCols = Math.max(before.length, lanes.length, col + 1);
+      if (rowCols > globalMaxCols) globalMaxCols = rowCols;
+
+      return {
+        col,
+        color: LANE_COLORS[nodeColorIdx % LANE_COLORS.length],
+        isMerge: parents.length > 1,
+        hasTopIncoming,
+        paths
+      };
     });
+
+    return { rows, maxCols: globalMaxCols };
   }
 
   function renderCommits() {
@@ -673,19 +785,24 @@ export class HistoryViewProvider implements vscode.WebviewViewProvider {
       return;
     }
 
-    const lanes = computeLanes(commits);
-    const maxW = Math.min(96, Math.max(24, Math.max(...lanes.map(l => l.maxCols)) * 12 + 8));
+    const { rows, maxCols } = computeGraphRows(commits);
+    const svgW = Math.min(148, Math.max(28, maxCols * LANE_STEP + 10));
 
     commits.forEach((c, idx) => {
-      const g = lanes[idx];
+      const g = rows[idx];
       const row = document.createElement('div');
       row.className = 'commit-row' + (c.hash === selectedHash ? ' selected' : '');
 
-      const cx = 8 + Math.min(g.lane, 6) * 12;
-      const svg = '<svg width="' + maxW + '" height="24" viewBox="0 0 ' + maxW + ' 24">'
-        + '<line x1="' + cx + '" y1="0" x2="' + cx + '" y2="24" stroke="' + g.color + '" stroke-width="1.8" opacity="0.7"/>'
-        + '<circle cx="' + cx + '" cy="12" r="' + (g.isMerge ? 4 : 3.2) + '" fill="' + g.color + '" stroke="var(--vscode-panel-background, #fff)" stroke-width="1"/>'
-        + '</svg>';
+      const cx = laneX(g.col);
+      const pathMarkup = g.paths
+        .map((p) => '<path d="' + p.d + '" fill="none" stroke="' + p.color + '" stroke-width="1.9" stroke-linecap="round"/>')
+        .join('');
+      const nodeMarkup = g.isMerge
+        ? '<circle cx="' + cx + '" cy="' + MID_Y + '" r="4.2" fill="var(--vscode-panel-background, #fff)" stroke="' + g.color + '" stroke-width="2"/>'
+        : '<circle cx="' + cx + '" cy="' + MID_Y + '" r="3.6" fill="' + g.color + '" stroke="var(--vscode-panel-background, #fff)" stroke-width="1.2"/>';
+
+      const svg = '<svg width="' + svgW + '" height="' + ROW_H + '" viewBox="0 0 ' + svgW + ' ' + ROW_H + '">'
+        + pathMarkup + nodeMarkup + '</svg>';
 
       const graphCell = document.createElement('span');
       graphCell.className = 'graph-cell';
