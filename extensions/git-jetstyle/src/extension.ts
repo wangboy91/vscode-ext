@@ -1,29 +1,72 @@
 import * as path from 'path';
 import * as vscode from 'vscode';
 import { DiffFileEntry, GitService } from './git/gitService';
+import { DiscoveredRepo, discoverGitRepos } from './git/repoDiscovery';
 import { SubrepoService } from './git/subrepoService';
 import { ComparePanel } from './views/comparePanel';
 import { DiffPanel } from './views/diffPanel';
 import { MainViewProvider } from './views/mainViewProvider';
 import { MergePanel } from './views/mergePanel';
 
+const ACTIVE_REPO_KEY = 'gitJetStyle.activeRepoPath';
+
 export function activate(context: vscode.ExtensionContext): void {
-  const getGitService = (): GitService | undefined => {
-    const folder = vscode.workspace.workspaceFolders?.[0];
-    if (!folder) {
-      return undefined;
+  let discoveredRepos: DiscoveredRepo[] = [];
+  let activeRepoPath: string | undefined = context.workspaceState.get<string>(ACTIVE_REPO_KEY);
+
+  const getGitExecutable = (): string =>
+    vscode.workspace.getConfiguration('gitJetStyle').get<string>('gitPath', 'git');
+
+  const rescanRepos = (): DiscoveredRepo[] => {
+    discoveredRepos = discoverGitRepos(vscode.workspace.workspaceFolders, 2);
+    if (discoveredRepos.length === 0) {
+      activeRepoPath = undefined;
+    } else if (!activeRepoPath || !discoveredRepos.some((r) => r.path === activeRepoPath)) {
+      activeRepoPath = discoveredRepos[0].path;
+      void context.workspaceState.update(ACTIVE_REPO_KEY, activeRepoPath);
     }
-    const gitPath = vscode.workspace.getConfiguration('gitJetStyle').get<string>('gitPath', 'git');
-    return new GitService(folder.uri.fsPath, gitPath);
+    return discoveredRepos;
   };
 
-  const getSubrepoService = (): SubrepoService | undefined => {
-    const folder = vscode.workspace.workspaceFolders?.[0];
-    if (!folder) {
+  const setActiveRepo = async (repoPath: string): Promise<void> => {
+    if (discoveredRepos.some((r) => r.path === repoPath)) {
+      activeRepoPath = repoPath;
+      await context.workspaceState.update(ACTIVE_REPO_KEY, repoPath);
+    }
+  };
+
+  const getActiveRepo = (): DiscoveredRepo | undefined => {
+    if (discoveredRepos.length === 0) {
+      rescanRepos();
+    }
+    return discoveredRepos.find((r) => r.path === activeRepoPath) || discoveredRepos[0];
+  };
+
+  const getGitService = (repoPath?: string): GitService | undefined => {
+    const targetPath = repoPath || getActiveRepo()?.path;
+    if (!targetPath) {
       return undefined;
     }
-    const gitPath = vscode.workspace.getConfiguration('gitJetStyle').get<string>('gitPath', 'git');
-    return new SubrepoService(folder.uri.fsPath, gitPath);
+    return new GitService(targetPath, getGitExecutable());
+  };
+
+  const getSubrepoService = (repoPath?: string): SubrepoService | undefined => {
+    const targetPath = repoPath || getActiveRepo()?.path;
+    if (!targetPath) {
+      return undefined;
+    }
+    return new SubrepoService(targetPath, getGitExecutable());
+  };
+
+  const findRepoForFile = (fsPath: string): DiscoveredRepo | undefined => {
+    const norm = path.resolve(fsPath).toLowerCase();
+    // Pick the deepest matching repo root
+    const matches = discoveredRepos.filter((r) => {
+      const rp = r.path.toLowerCase();
+      return norm === rp || norm.startsWith(rp + path.sep);
+    });
+    matches.sort((a, b) => b.path.length - a.path.length);
+    return matches[0];
   };
 
   // Status bar item (JetBrains-style branch trigger)
@@ -40,19 +83,25 @@ export function activate(context: vscode.ExtensionContext): void {
       branchStatusBar.hide();
       return;
     }
-    const git = getGitService();
-    if (!git || !(await git.isGitRepo())) {
+    rescanRepos();
+    const repo = getActiveRepo();
+    const git = getGitService(repo?.path);
+    if (!repo || !git || !(await git.isGitRepo())) {
       branchStatusBar.hide();
       return;
     }
     const branch = await git.getCurrentBranch();
-    branchStatusBar.text = `$(git-branch) ${branch}`;
+    branchStatusBar.text =
+      discoveredRepos.length > 1
+        ? `$(repo) ${repo.name} · $(git-branch) ${branch}`
+        : `$(git-branch) ${branch}`;
     branchStatusBar.show();
   };
 
   let mainProvider: MainViewProvider;
 
   const refreshAll = async () => {
+    rescanRepos();
     await Promise.all([
       updateStatusBar(),
       mainProvider.refresh()
@@ -60,7 +109,8 @@ export function activate(context: vscode.ExtensionContext): void {
   };
 
   const openDiffWithRef = async (targetRef: string, focusPath?: string) => {
-    const git = getGitService();
+    const repo = getActiveRepo();
+    const git = getGitService(repo?.path);
     if (!git) {
       vscode.window.showWarningMessage('请先打开一个包含 Git 仓库的工作区');
       return;
@@ -68,7 +118,6 @@ export function activate(context: vscode.ExtensionContext): void {
 
     let entries: DiffFileEntry[] = await git.getDiffFilesWithWorkingTree(targetRef);
 
-    // When clicking a file in Commit panel (targetRef === 'HEAD'), also include untracked files
     if (targetRef === 'HEAD') {
       const statusFiles = await git.getStatus();
       const existing = new Set(entries.map((e) => e.path));
@@ -83,75 +132,91 @@ export function activate(context: vscode.ExtensionContext): void {
       ? Math.max(0, entries.findIndex((e) => e.path === focusPath))
       : 0;
 
-    await DiffPanel.show(getGitService, targetRef, entries, startIndex, () => {
+    await DiffPanel.show(() => getGitService(repo?.path), targetRef, entries, startIndex, () => {
       void refreshAll();
     });
   };
 
-  const openMergeForFile = async (relativeFilePath?: string) => {
-    const git = getGitService();
-    const root = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
-    if (!git || !root) {
-      vscode.window.showWarningMessage('请先打开一个包含 Git 仓库的工作区');
-      return;
-    }
-
+  const openMergeForFile = async (relativeFilePath?: string, explicitRepoPath?: string) => {
+    rescanRepos();
+    let repoPath = explicitRepoPath || getActiveRepo()?.path;
     let targetPath = relativeFilePath;
+
     if (!targetPath) {
       const activeUri = vscode.window.activeTextEditor?.document.uri;
       if (activeUri && activeUri.scheme === 'file') {
-        targetPath = path.relative(root, activeUri.fsPath).replace(/\\/g, '/');
-      } else {
-        const status = await git.getStatus();
-        const conflicts = status.filter((f) => f.status === 'conflicted');
-        if (conflicts.length === 1) {
-          targetPath = conflicts[0].path;
-        } else if (conflicts.length > 1) {
-          const picked = await vscode.window.showQuickPick(
-            conflicts.map((c) => c.path),
-            { placeHolder: '选择要进行三方合并的冲突文件' }
-          );
-          targetPath = picked;
+        const matchedRepo = findRepoForFile(activeUri.fsPath);
+        if (matchedRepo) {
+          repoPath = matchedRepo.path;
+        }
+        if (repoPath) {
+          targetPath = path.relative(repoPath, activeUri.fsPath).replace(/\\/g, '/');
+        }
+      } else if (repoPath) {
+        const git = getGitService(repoPath);
+        if (git) {
+          const status = await git.getStatus();
+          const conflicts = status.filter((f) => f.status === 'conflicted');
+          if (conflicts.length === 1) {
+            targetPath = conflicts[0].path;
+          } else if (conflicts.length > 1) {
+            const picked = await vscode.window.showQuickPick(
+              conflicts.map((c) => c.path),
+              { placeHolder: '选择要进行三方合并的冲突文件' }
+            );
+            targetPath = picked;
+          }
         }
       }
     }
 
-    if (!targetPath) {
+    if (!repoPath || !targetPath) {
       vscode.window.showInformationMessage('未找到冲突文件，请先打开一个文件再点击三方合并');
       return;
     }
 
-    await MergePanel.open(targetPath, getGitService, () => {
+    await MergePanel.open(targetPath, () => getGitService(repoPath), () => {
       void refreshAll();
     });
   };
 
-  mainProvider = new MainViewProvider(context, getGitService, getSubrepoService, {
-    onOpenFileDiff: (filePath) => {
-      void openDiffWithRef('HEAD', filePath);
+  mainProvider = new MainViewProvider(
+    context,
+    getGitService,
+    getSubrepoService,
+    () => ({ repos: rescanRepos(), activeRepoPath: getActiveRepo()?.path }),
+    async (repoPath: string) => {
+      await setActiveRepo(repoPath);
+      await refreshAll();
     },
-    onOpenThreeWayMerge: (filePath) => {
-      void openMergeForFile(filePath);
-    },
-    onCompareWithCurrent: (branchName) => {
-      void ComparePanel.show(
-        branchName,
-        getGitService,
-        (targetRef, filePath) => {
-          void openDiffWithRef(targetRef, filePath || undefined);
-        },
-        () => {
-          void refreshAll();
-        }
-      );
-    },
-    onCompareWithWorkingTree: (branchName) => {
-      void openDiffWithRef(branchName);
-    },
-    onAfterGitChange: () => {
-      void refreshAll();
+    {
+      onOpenFileDiff: (filePath) => {
+        void openDiffWithRef('HEAD', filePath);
+      },
+      onOpenThreeWayMerge: (filePath) => {
+        void openMergeForFile(filePath);
+      },
+      onCompareWithCurrent: (branchName) => {
+        const repo = getActiveRepo();
+        void ComparePanel.show(
+          branchName,
+          () => getGitService(repo?.path),
+          (targetRef, filePath) => {
+            void openDiffWithRef(targetRef, filePath || undefined);
+          },
+          () => {
+            void refreshAll();
+          }
+        );
+      },
+      onCompareWithWorkingTree: (branchName) => {
+        void openDiffWithRef(branchName);
+      },
+      onAfterGitChange: () => {
+        void refreshAll();
+      }
     }
-  });
+  );
 
   context.subscriptions.push(
     vscode.window.registerWebviewViewProvider(MainViewProvider.viewType, mainProvider, {
@@ -178,19 +243,22 @@ export function activate(context: vscode.ExtensionContext): void {
       }
     }),
     vscode.commands.registerCommand('gitJetStyle.openThreeWayMerge', async (resourceArg?: { resourceUri?: vscode.Uri }) => {
-      const root = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
       let relPath: string | undefined;
-      if (resourceArg?.resourceUri && root) {
-        relPath = path.relative(root, resourceArg.resourceUri.fsPath).replace(/\\/g, '/');
+      let repoPath: string | undefined;
+      if (resourceArg?.resourceUri) {
+        const matched = findRepoForFile(resourceArg.resourceUri.fsPath);
+        repoPath = matched?.path || getActiveRepo()?.path;
+        if (repoPath) {
+          relPath = path.relative(repoPath, resourceArg.resourceUri.fsPath).replace(/\\/g, '/');
+        }
       }
-      await openMergeForFile(relPath);
+      await openMergeForFile(relPath, repoPath);
     }),
     vscode.commands.registerCommand('gitJetStyle.refresh', () => {
       void refreshAll();
     })
   );
 
-  // Debounced file watcher to keep views fresh automatically
   let refreshTimer: NodeJS.Timeout | undefined;
   const scheduleRefresh = () => {
     if (refreshTimer) {
@@ -207,6 +275,9 @@ export function activate(context: vscode.ExtensionContext): void {
   watcher.onDidDelete(scheduleRefresh);
   context.subscriptions.push(
     watcher,
+    vscode.workspace.onDidChangeWorkspaceFolders(() => {
+      void refreshAll();
+    }),
     vscode.workspace.onDidChangeConfiguration((e) => {
       if (e.affectsConfiguration('gitJetStyle')) {
         void refreshAll();
@@ -214,6 +285,7 @@ export function activate(context: vscode.ExtensionContext): void {
     })
   );
 
+  rescanRepos();
   void updateStatusBar();
 }
 
