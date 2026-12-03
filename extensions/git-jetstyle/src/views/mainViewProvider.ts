@@ -524,12 +524,52 @@ export class MainViewProvider implements vscode.WebviewViewProvider {
             }
             break;
           }
-          case 'checkout':
-            await git!.checkoutBranch(msg.branch, !!msg.isRemote);
-            vscode.window.showInformationMessage(`已签出分支: ${msg.branch}`);
+          case 'checkout': {
+            try {
+              await git!.checkoutBranch(msg.branch, !!msg.isRemote);
+              vscode.window.showInformationMessage(`已签出分支: ${msg.branch}`);
+            } catch (e: unknown) {
+              const errMsg = e instanceof Error ? e.message : String(e);
+              const isOverwriteErr =
+                errMsg.includes('would be overwritten by checkout') ||
+                errMsg.includes('Please commit your changes or stash them');
+              if (!isOverwriteErr) {
+                throw e;
+              }
+
+              const choice = await vscode.window.showWarningMessage(
+                `切到 '${msg.branch}' 时本地未提交更改会被覆盖，是否使用「智能签出」将当前更改迁移到目标分支？`,
+                { modal: true },
+                '智能签出 (携带更改)',
+                '强制签出 (丢弃冲突更改)'
+              );
+              if (choice === '智能签出 (携带更改)') {
+                const res = await vscode.window.withProgress(
+                  {
+                    location: vscode.ProgressLocation.Notification,
+                    title: `正在智能签出 '${msg.branch}' 并迁移本地更改...`
+                  },
+                  async () => git!.smartCheckoutBranch(msg.branch, !!msg.isRemote)
+                );
+                if (res.hadConflict) {
+                  vscode.window.showWarningMessage(
+                    `已切到 '${msg.branch}'，但迁移本地更改时发生冲突，请在「提交」页签点击「三方合并」解决`
+                  );
+                  this.view?.webview.postMessage({ type: 'switchTab', tab: 'commit' });
+                } else {
+                  vscode.window.showInformationMessage(`已智能签出 '${msg.branch}' 并带入本地更改`);
+                }
+              } else if (choice === '强制签出 (丢弃冲突更改)') {
+                await git!.forceCheckoutBranch(msg.branch, !!msg.isRemote);
+                vscode.window.showInformationMessage(`已强制签出分支: ${msg.branch}`);
+              } else {
+                return;
+              }
+            }
             await this.refresh();
             this.callbacks.onAfterGitChange();
             break;
+          }
           case 'checkoutAndRebase': {
             const onto = await git!.getCurrentBranch();
             try {

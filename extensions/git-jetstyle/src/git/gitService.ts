@@ -284,6 +284,49 @@ export class GitService {
     }
   }
 
+  /**
+   * JetBrains-style Smart Checkout: stash local changes (including untracked),
+   * switch branch, then pop stash onto the target branch (preserving conflicts for 3-way merge).
+   */
+  async smartCheckoutBranch(branchName: string, isRemote = false): Promise<{ hadConflict: boolean }> {
+    await this.runGit(['stash', 'push', '-u', '-m', `Git-JetStyle Smart Checkout -> ${branchName}`]);
+    try {
+      await this.checkoutBranch(branchName, isRemote);
+    } catch (checkoutErr) {
+      // Restore stash if checkout itself failed so local changes are never stranded
+      try {
+        await this.runGit(['stash', 'pop']);
+      } catch {
+        // ignore
+      }
+      throw checkoutErr;
+    }
+
+    try {
+      await this.runGit(['stash', 'pop']);
+      return { hadConflict: false };
+    } catch (popErr: unknown) {
+      const msg = popErr instanceof Error ? popErr.message : String(popErr);
+      if (msg.toLowerCase().includes('conflict') || msg.toLowerCase().includes('unmerged')) {
+        return { hadConflict: true };
+      }
+      throw popErr;
+    }
+  }
+
+  async forceCheckoutBranch(branchName: string, isRemote = false): Promise<void> {
+    if (isRemote) {
+      const localName = branchName.replace(/^[^/]+\//, '');
+      try {
+        await this.runGit(['checkout', '-f', localName]);
+      } catch {
+        await this.runGit(['checkout', '-f', '-b', localName, '--track', branchName]);
+      }
+    } else {
+      await this.runGit(['checkout', '-f', branchName]);
+    }
+  }
+
   async createBranch(newBranchName: string, startPoint?: string): Promise<void> {
     const args = ['checkout', '-b', newBranchName];
     if (startPoint) {

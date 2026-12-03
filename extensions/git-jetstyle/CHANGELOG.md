@@ -2,6 +2,13 @@
 
 All notable changes to **Git-JetStyle** will be documented in this file.
 
+## [0.2.12] - 2026-12-03
+
+### Added
+- **JetBrains 同款「智能签出（Smart Checkout）」**：
+  - 切换分支遇到本地未提交更改将被覆盖时，不再直接报错中断，而是自动弹窗提供 **「智能签出 (携带更改)」** 与 **「强制签出 (丢弃冲突更改)」**。
+  - 智能签出会自动 `stash` → 切换目标分支 → `stash pop` 把本地更改带过去；如果产生冲突会自动切回「提交」页签，直接点 **「三方合并」** 解决即可。
+
 ## [0.2.11] - 2026-12-03
 
 ### Improved
