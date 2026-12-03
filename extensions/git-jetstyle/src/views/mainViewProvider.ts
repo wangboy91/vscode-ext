@@ -2397,14 +2397,28 @@ export class MainViewProvider implements vscode.WebviewViewProvider {
     row.addEventListener('click', () => {
       selectedBranchKey = uniqueKey;
       branchCtxMenu.classList.remove('open');
-      renderBranches();
+      for (const el of branchListArea.querySelectorAll('.branch-row.selected')) {
+        el.classList.remove('selected');
+      }
+      row.classList.add('selected');
+    });
+
+    row.addEventListener('dblclick', (e) => {
+      e.preventDefault();
+      branchCtxMenu.classList.remove('open');
+      if (!branch.isCurrent) {
+        vscode.postMessage({ type: 'checkout', branch: branch.name, isRemote: branch.isRemote });
+      }
     });
 
     row.addEventListener('contextmenu', (e) => {
       e.preventDefault();
       e.stopPropagation();
       selectedBranchKey = uniqueKey;
-      renderBranches();
+      for (const el of branchListArea.querySelectorAll('.branch-row.selected')) {
+        el.classList.remove('selected');
+      }
+      row.classList.add('selected');
       openBranchContextMenu(e.clientX, e.clientY, branch);
     });
 

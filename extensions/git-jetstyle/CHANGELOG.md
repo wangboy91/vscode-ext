@@ -2,6 +2,12 @@
 
 All notable changes to **Git-JetStyle** will be documented in this file.
 
+## [0.2.21] - 2026-12-03
+
+### Added
+- **分支列表支持双击快速签出（Checkout）**：左键单击选中高亮、**左键双击非当前分支直接签出**（遇冲突自动触发智能签出弹窗）、右键弹出完整操作菜单。
+- 顺手过滤掉远程列表底部多余的 `origin` / `vigoai-*` 符号引用占位项（`refs/remotes/*/HEAD`）。
+
 ## [0.2.20] - 2026-12-03
 
 ### Fixed

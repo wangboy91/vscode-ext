@@ -190,7 +190,7 @@ export class GitService {
             subject: subject || ''
           };
         })
-        .filter((b) => !b.name.endsWith('/HEAD'));
+        .filter((b) => !b.name.endsWith('/HEAD') && (!isRemote || b.name.includes('/')));
     };
 
     return [...parseLines(localOut, false), ...parseLines(remoteOut, true)];
