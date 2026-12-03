@@ -225,6 +225,7 @@ export class MainViewProvider implements vscode.WebviewViewProvider {
             const branch = await git!.getCurrentBranch();
             const cfg = vscode.workspace.getConfiguration('gitJetStyle');
             const mappings = cfg.get<Record<string, string>>('subrepoMappings', {});
+            const ignored = cfg.get<string[]>('ignoredSubrepoRemotes', []);
             const pushMode = cfg.get<'commit-tree' | 'subtree'>('subrepoPushMode', 'commit-tree');
 
             const results: string[] = [];
@@ -233,7 +234,7 @@ export class MainViewProvider implements vscode.WebviewViewProvider {
             await vscode.window.withProgress(
               { location: vscode.ProgressLocation.Notification, title: '正在检查并同步全部子仓...' },
               async () => {
-                const statuses = await sub.getSubrepoStatuses(branch, mappings, true);
+                const statuses = await sub.getSubrepoStatuses(branch, mappings, true, ignored);
                 for (const st of statuses) {
                   if (st.state === 'synced') {
                     results.push(`${st.prefix}: 已一致`);
@@ -253,6 +254,124 @@ export class MainViewProvider implements vscode.WebviewViewProvider {
               );
             } else {
               vscode.window.showInformationMessage(`全部子仓同步完成：${results.join(' | ')}`);
+            }
+            await this.refresh(false);
+            this.callbacks.onAfterGitChange();
+            break;
+          }
+          case 'addSubrepoMapping': {
+            const sub = this.getSubrepoService();
+            if (!sub) {
+              return;
+            }
+            const existingRemotes = (await sub.listRemotes()).filter((r) => r.name !== 'origin');
+            const remoteChoices: Array<vscode.QuickPickItem & { value: string }> = [
+              ...existingRemotes.map((r) => ({
+                label: r.name,
+                description: r.url,
+                value: r.name
+              })),
+              {
+                label: '$(add) 新建 Git 远程仓库 (git remote add)...',
+                description: '输入新的远程名与 Git 地址',
+                value: '__new__'
+              }
+            ];
+
+            const pickedRemote = await vscode.window.showQuickPick(remoteChoices, {
+              placeHolder: '第一步：选择已有的远程仓库，或新建一个远程仓库'
+            });
+            if (!pickedRemote) {
+              return;
+            }
+
+            let remoteName = pickedRemote.value;
+            if (remoteName === '__new__') {
+              const nameInput = await vscode.window.showInputBox({
+                prompt: '输入新远程仓库名称（例如 vigoai-director）',
+                placeHolder: 'vigoai-director'
+              });
+              if (!nameInput || !nameInput.trim()) {
+                return;
+              }
+              const urlInput = await vscode.window.showInputBox({
+                prompt: `输入 '${nameInput.trim()}' 的远程 Git 地址`,
+                placeHolder: 'https://git.example.com/team/SubRepo.git'
+              });
+              if (!urlInput || !urlInput.trim()) {
+                return;
+              }
+              remoteName = nameInput.trim();
+              await sub.addRemote(remoteName, urlInput.trim());
+            }
+
+            const dirs = sub.listTopLevelDirs();
+            const dirChoices: Array<vscode.QuickPickItem & { value: string }> = [
+              ...dirs.map((d) => ({ label: d, description: '工作区一级目录', value: d })),
+              { label: '$(edit) 手动输入相对路径...', description: '例如 packages/web', value: '__custom__' }
+            ];
+            const pickedDir = await vscode.window.showQuickPick(dirChoices, {
+              placeHolder: `第二步：选择与 '${remoteName}' 关联的本地子目录`
+            });
+            if (!pickedDir) {
+              return;
+            }
+
+            let prefix = pickedDir.value;
+            if (prefix === '__custom__') {
+              const customDir = await vscode.window.showInputBox({
+                prompt: `输入与 '${remoteName}' 关联的相对目录路径`,
+                placeHolder: '例如 StoryDirector 或 packages/web'
+              });
+              if (!customDir || !customDir.trim()) {
+                return;
+              }
+              prefix = customDir.trim().replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
+            }
+
+            const cfg = vscode.workspace.getConfiguration('gitJetStyle');
+            const currentMappings = { ...cfg.get<Record<string, string>>('subrepoMappings', {}) };
+            currentMappings[remoteName] = prefix;
+            await cfg.update('subrepoMappings', currentMappings, vscode.ConfigurationTarget.Workspace);
+
+            // Also un-ignore if previously unlinked
+            const ignored = cfg.get<string[]>('ignoredSubrepoRemotes', []).filter((r) => r !== remoteName);
+            await cfg.update('ignoredSubrepoRemotes', ignored, vscode.ConfigurationTarget.Workspace);
+
+            vscode.window.showInformationMessage(`已添加多仓关联：${prefix} ↔ ${remoteName}`);
+            await this.refresh(false);
+            break;
+          }
+          case 'removeSubrepoMapping': {
+            const sub = this.getSubrepoService();
+            if (!sub) {
+              return;
+            }
+            const remoteName: string = msg.remote;
+            const prefix: string = msg.prefix;
+            const choice = await vscode.window.showWarningMessage(
+              `要解除子仓关联 '${prefix} ↔ ${remoteName}' 吗？`,
+              { modal: true },
+              '仅解除插件关联',
+              '解除关联并移除 git remote'
+            );
+            if (!choice) {
+              return;
+            }
+
+            const cfg = vscode.workspace.getConfiguration('gitJetStyle');
+            const currentMappings = { ...cfg.get<Record<string, string>>('subrepoMappings', {}) };
+            delete currentMappings[remoteName];
+            await cfg.update('subrepoMappings', currentMappings, vscode.ConfigurationTarget.Workspace);
+
+            if (choice === '解除关联并移除 git remote') {
+              await sub.removeRemote(remoteName);
+              vscode.window.showInformationMessage(`已解除关联并移除远程 '${remoteName}'`);
+            } else {
+              const ignored = new Set(cfg.get<string[]>('ignoredSubrepoRemotes', []));
+              ignored.add(remoteName);
+              await cfg.update('ignoredSubrepoRemotes', Array.from(ignored), vscode.ConfigurationTarget.Workspace);
+              vscode.window.showInformationMessage(`已解除插件中的子仓关联 '${prefix} ↔ ${remoteName}'`);
             }
             await this.refresh(false);
             this.callbacks.onAfterGitChange();
@@ -472,6 +591,7 @@ export class MainViewProvider implements vscode.WebviewViewProvider {
     const defaultMode = cfg.get<string>('defaultFileViewMode', 'tree');
     const showBadge = cfg.get<boolean>('showActivityBarBadge', true);
     const subrepoMappings = cfg.get<Record<string, string>>('subrepoMappings', {});
+    const ignoredRemotes = cfg.get<string[]>('ignoredSubrepoRemotes', []);
     const effectiveMode = this.context.globalState.get<string>(VIEW_MODE_KEY, defaultMode);
 
     if (!git || !(await git.isGitRepo())) {
@@ -503,7 +623,7 @@ export class MainViewProvider implements vscode.WebviewViewProvider {
     const sub = this.getSubrepoService();
     if (sub && branch && !branch.startsWith('HEAD (')) {
       try {
-        subrepos = await sub.getSubrepoStatuses(branch, subrepoMappings, fetchSubrepos);
+        subrepos = await sub.getSubrepoStatuses(branch, subrepoMappings, fetchSubrepos, ignoredRemotes);
       } catch {
         subrepos = [];
       }
@@ -551,26 +671,35 @@ export class MainViewProvider implements vscode.WebviewViewProvider {
     flex-direction: column;
     height: 100vh;
   }
-  /* Top Tab & Branch Switcher Bar */
+  /* Top Context Bar (Row 1: Branch + Sync) & Tab Bar (Row 2: Commit / Branches / Multi-Repo) */
+  .context-bar {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 6px 8px 4px;
+    flex-shrink: 0;
+  }
   .top-header {
     display: flex;
     align-items: center;
-    gap: 4px;
-    padding: 6px 8px 0;
+    padding: 0 8px;
     border-bottom: 1px solid var(--vscode-panel-border, rgba(128,128,128,0.22));
     flex-shrink: 0;
   }
   .tabs {
     display: flex;
-    gap: 2px;
+    width: 100%;
+    gap: 4px;
   }
   .tab-btn {
+    flex: 1;
+    justify-content: center;
     background: transparent;
     border: none;
     border-bottom: 2px solid transparent;
     color: var(--vscode-foreground);
     opacity: 0.7;
-    padding: 5px 10px 7px;
+    padding: 5px 6px 6px;
     font-size: 12.5px;
     font-weight: 500;
     cursor: pointer;
@@ -594,15 +723,14 @@ export class MainViewProvider implements vscode.WebviewViewProvider {
   }
   .spacer { flex: 1; }
   .branch-pill {
-    font-size: 11.5px;
+    font-size: 12px;
     font-weight: 500;
-    padding: 3px 8px;
-    margin-bottom: 4px;
+    padding: 4px 10px;
     border-radius: 4px;
     border: 1px solid transparent;
     background: var(--vscode-badge-background, #3574f0);
     color: var(--vscode-badge-foreground, #fff);
-    max-width: 145px;
+    max-width: calc(100% - 86px);
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -617,7 +745,6 @@ export class MainViewProvider implements vscode.WebviewViewProvider {
   }
   .sync-wrap {
     position: relative;
-    margin-bottom: 4px;
   }
   .sync-btn {
     background: var(--vscode-button-secondaryBackground, rgba(128,128,128,0.14));
@@ -1059,7 +1186,24 @@ export class MainViewProvider implements vscode.WebviewViewProvider {
 </head>
 <body>
 <div class="shell">
-  <!-- Unified Header: Tabs + Clickable Branch Toggle -->
+  <!-- Row 1: Branch Switcher & Sync Actions -->
+  <div class="context-bar">
+    <button class="branch-pill" id="branchPill" title="点击切换「提交 / 分支」视图">- ▾</button>
+    <span class="spacer"></span>
+    <div class="sync-wrap" id="syncWrap">
+      <button class="sync-btn" id="syncMenuBtn" title="拉取 / 推送 / 同步">⇅ ▾</button>
+      <div class="sync-menu" id="syncMenu">
+        <div class="sync-menu-item" id="menuPull"><span>⬇ 拉取 (Pull)</span><span class="sync-count" id="pullCount"></span></div>
+        <div class="sync-menu-item" id="menuPush"><span>⬆ 推送 (Push)</span><span class="sync-count" id="pushCount"></span></div>
+        <div class="divider"></div>
+        <div class="sync-menu-item" id="menuSync"><span>↻ 同步 (Sync)</span><span class="sync-count" id="syncCount"></span></div>
+        <div class="divider" id="menuSubrepoDivider"></div>
+        <div class="sync-menu-item" id="menuSubrepos"><span>⇄ 多仓协同同步</span><span class="sync-count" id="menuSubrepoCount"></span></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Row 2: Full-width Clean Tabs -->
   <div class="top-header">
     <div class="tabs">
       <button class="tab-btn active" id="tabCommit">
@@ -1069,24 +1213,11 @@ export class MainViewProvider implements vscode.WebviewViewProvider {
       <button class="tab-btn" id="tabBranches">
         <span>分支</span>
       </button>
-      <button class="tab-btn" id="tabSubrepos" style="display:none;">
+      <button class="tab-btn" id="tabSubrepos">
         <span>多仓</span>
-        <span class="tab-badge" id="subrepoCountBadge">0</span>
+        <span class="tab-badge" id="subrepoCountBadge" style="display:none;">0</span>
       </button>
     </div>
-    <span class="spacer"></span>
-    <div class="sync-wrap" id="syncWrap">
-      <button class="sync-btn" id="syncMenuBtn" title="拉取 / 推送 / 同步">⇅ ▾</button>
-      <div class="sync-menu" id="syncMenu">
-        <div class="sync-menu-item" id="menuPull"><span>⬇ 拉取 (Pull)</span><span class="sync-count" id="pullCount"></span></div>
-        <div class="sync-menu-item" id="menuPush"><span>⬆ 推送 (Push)</span><span class="sync-count" id="pushCount"></span></div>
-        <div class="divider"></div>
-        <div class="sync-menu-item" id="menuSync"><span>↻ 同步 (Sync)</span><span class="sync-count" id="syncCount"></span></div>
-        <div class="divider" id="menuSubrepoDivider" style="display:none;"></div>
-        <div class="sync-menu-item" id="menuSubrepos" style="display:none;"><span>⇄ 多仓协同同步</span><span class="sync-count" id="menuSubrepoCount"></span></div>
-      </div>
-    </div>
-    <button class="branch-pill" id="branchPill" title="点击切换「提交 / 分支」视图">- ▾</button>
   </div>
 
   <!-- Pane 1: Commit -->
@@ -1144,13 +1275,14 @@ export class MainViewProvider implements vscode.WebviewViewProvider {
   <!-- Pane 3: Multi-Repo (Subrepo) Collaboration -->
   <div class="pane" id="paneSubrepos">
     <div class="toolbar">
-      <button class="icon-btn" id="btnFetchSubrepos" title="从所有子仓远程拉取最新状态 (Fetch)">↻ 获取检查</button>
+      <button class="icon-btn" id="btnFetchSubrepos" title="从所有子仓远程拉取最新状态 (Fetch)">↻ 检查</button>
+      <button class="icon-btn" id="btnAddSubrepo" title="手动添加子目录与远程仓库的关联">＋ 添加关联</button>
       <span class="spacer"></span>
-      <button class="btn-primary" id="btnPushAllSubrepos" style="padding:3px 10px;font-size:11.5px;" title="安全推送所有本地领先的子仓">⬆ 同步全部待推子仓</button>
+      <button class="btn-primary" id="btnPushAllSubrepos" style="padding:3px 9px;font-size:11.5px;" title="安全推送所有本地领先的子仓">⬆ 同步全部</button>
     </div>
     <div class="subrepo-info" id="subrepoInfo">自动识别子目录与远程仓库映射</div>
     <div class="scroll-area" id="subrepoListArea">
-      <div class="empty">未检测到子目录远程仓库</div>
+      <div class="empty">暂无多仓关联，可点击上方「＋ 添加关联」</div>
     </div>
   </div>
 </div>
@@ -1231,6 +1363,9 @@ export class MainViewProvider implements vscode.WebviewViewProvider {
   });
   document.getElementById('btnFetchSubrepos').addEventListener('click', () => {
     vscode.postMessage({ type: 'fetchSubrepos' });
+  });
+  document.getElementById('btnAddSubrepo').addEventListener('click', () => {
+    vscode.postMessage({ type: 'addSubrepoMapping' });
   });
   document.getElementById('btnPushAllSubrepos').addEventListener('click', () => {
     vscode.postMessage({ type: 'pushAllSubrepos' });
@@ -1371,14 +1506,9 @@ export class MainViewProvider implements vscode.WebviewViewProvider {
       favorites = new Set(msg.favorites || []);
 
       const hasSubrepos = subrepos.length > 0;
-      tabSubrepos.style.display = hasSubrepos ? 'inline-flex' : 'none';
       subrepoCountBadge.textContent = String(subrepos.length);
-      menuSubrepoDivider.style.display = hasSubrepos ? '' : 'none';
-      menuSubrepos.style.display = hasSubrepos ? 'flex' : 'none';
+      subrepoCountBadge.style.display = hasSubrepos ? 'inline-block' : 'none';
       menuSubrepoCount.textContent = hasSubrepos ? subrepos.length + ' 个' : '';
-      if (!hasSubrepos && activeTab === 'subrepos') {
-        setActiveTab('commit');
-      }
 
       if (allFiles.length > 0) {
         changeCountBadge.textContent = String(allFiles.length);
@@ -1907,8 +2037,21 @@ export class MainViewProvider implements vscode.WebviewViewProvider {
         vscode.postMessage({ type: 'pushSubrepo', remote: sr.remote, prefix: sr.prefix });
       });
 
+      const spacer = document.createElement('span');
+      spacer.className = 'spacer';
+
+      const btnRemove = document.createElement('button');
+      btnRemove.className = 'icon-btn';
+      btnRemove.textContent = '×';
+      btnRemove.title = '解除此子仓关联';
+      btnRemove.addEventListener('click', () => {
+        vscode.postMessage({ type: 'removeSubrepoMapping', remote: sr.remote, prefix: sr.prefix });
+      });
+
       actions.appendChild(btnPull);
       actions.appendChild(btnPush);
+      actions.appendChild(spacer);
+      actions.appendChild(btnRemove);
 
       card.appendChild(head);
       card.appendChild(commitDiv);

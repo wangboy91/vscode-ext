@@ -60,9 +60,13 @@ export class SubrepoService {
 
   /**
    * Auto-detect sub-repository remotes mapped to top-level directories,
-   * merged with optional user-configured mappings.
+   * merged with optional user-configured mappings and excluding ignored remotes.
    */
-  async detectSubrepos(configuredMappings: Record<string, string> = {}): Promise<SubrepoMapping[]> {
+  async detectSubrepos(
+    configuredMappings: Record<string, string> = {},
+    ignoredRemotes: string[] = []
+  ): Promise<SubrepoMapping[]> {
+    const ignoredSet = new Set(ignoredRemotes);
     const out = await this.runGit(['remote', '-v'], true);
     const remotes = new Map<string, string>();
 
@@ -72,7 +76,7 @@ export class SubrepoService {
         continue;
       }
       const [, name, url, kind] = m;
-      if (name === 'origin') {
+      if (name === 'origin' || ignoredSet.has(name)) {
         continue;
       }
       if (kind === 'push' || !remotes.has(name)) {
@@ -129,12 +133,49 @@ export class SubrepoService {
     return result;
   }
 
+  async listRemotes(): Promise<Array<{ name: string; url: string }>> {
+    const out = await this.runGit(['remote', '-v'], true);
+    const map = new Map<string, string>();
+    for (const line of out.split(/\r?\n/)) {
+      const m = line.match(/^(\S+)\s+(\S+)\s+\((fetch|push)\)$/);
+      if (!m) {
+        continue;
+      }
+      const [, name, url, kind] = m;
+      if (kind === 'push' || !map.has(name)) {
+        map.set(name, url);
+      }
+    }
+    return Array.from(map.entries()).map(([name, url]) => ({ name, url }));
+  }
+
+  listTopLevelDirs(): string[] {
+    try {
+      return fs
+        .readdirSync(this.workspaceRoot, { withFileTypes: true })
+        .filter((e) => e.isDirectory() && !e.name.startsWith('.') && e.name !== 'node_modules')
+        .map((e) => e.name)
+        .sort((a, b) => a.localeCompare(b));
+    } catch {
+      return [];
+    }
+  }
+
+  async addRemote(name: string, url: string): Promise<void> {
+    await this.runGit(['remote', 'add', name, url]);
+  }
+
+  async removeRemote(name: string): Promise<void> {
+    await this.runGit(['remote', 'remove', name]);
+  }
+
   async getSubrepoStatuses(
     branch: string,
     configuredMappings: Record<string, string> = {},
-    doFetch = false
+    doFetch = false,
+    ignoredRemotes: string[] = []
   ): Promise<SubrepoStatus[]> {
-    const mappings = await this.detectSubrepos(configuredMappings);
+    const mappings = await this.detectSubrepos(configuredMappings, ignoredRemotes);
     if (mappings.length === 0) {
       return [];
     }
