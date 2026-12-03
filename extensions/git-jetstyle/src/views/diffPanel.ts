@@ -269,51 +269,73 @@ export class DiffPanel {
     border-right: 1px solid var(--vscode-panel-border, rgba(128,128,128,0.2));
     opacity: 0.65;
   }
-  .diff-scroll {
+  .diff-body {
     flex: 1;
-    overflow: auto;
+    min-height: 0;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 42px minmax(0, 1fr);
+    overflow: hidden;
     font-family: var(--vscode-editor-font-family, Consolas, 'Courier New', monospace);
     font-size: var(--vscode-editor-font-size, 13px);
     line-height: 20px;
   }
-  .diff-table {
-    width: 100%;
-    border-collapse: collapse;
-    table-layout: fixed;
+  .pane-scroll {
+    overflow: auto;
+    height: 100%;
+    position: relative;
   }
-  .diff-table td {
-    padding: 0;
-    vertical-align: top;
-    white-space: pre;
+  .gutter-scroll {
     overflow: hidden;
-    text-overflow: ellipsis;
-  }
-  .col-ln {
-    width: 46px;
-    text-align: right;
-    padding: 0 8px 0 4px !important;
-    color: var(--vscode-editorLineNumber-foreground, #6e7681);
-    user-select: none;
-    border-right: 1px solid rgba(128,128,128,0.12);
-  }
-  .col-code {
-    padding: 0 8px !important;
-    white-space: pre-wrap;
-    word-break: break-all;
-  }
-  .col-mid {
-    width: 42px;
-    text-align: center;
+    height: 100%;
     background: var(--vscode-editorGutter-background, rgba(128,128,128,0.06));
     border-left: 1px solid rgba(128,128,128,0.18);
     border-right: 1px solid rgba(128,128,128,0.18);
     user-select: none;
+  }
+  .pane-inner {
+    min-width: max-content;
+    width: 100%;
+  }
+  .diff-row {
+    display: flex;
+    height: 20px;
+    line-height: 20px;
+    white-space: pre;
+  }
+  .gutter-row {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    height: 20px;
+    line-height: 20px;
+  }
+  .col-ln {
+    position: sticky;
+    left: 0;
+    width: 46px;
+    flex-shrink: 0;
+    text-align: right;
+    padding: 0 8px 0 4px;
+    color: var(--vscode-editorLineNumber-foreground, #6e7681);
+    background: var(--vscode-editor-background);
+    user-select: none;
+    border-right: 1px solid rgba(128,128,128,0.12);
+    z-index: 2;
+  }
+  .col-code {
+    padding: 0 12px 0 8px;
+    white-space: pre;
+    flex: 1;
   }
   .row-del { background: rgba(241, 76, 76, 0.16); }
   .row-add { background: rgba(46, 160, 67, 0.20); }
   .row-mod-left { background: rgba(56, 139, 253, 0.16); }
   .row-mod-right { background: rgba(46, 160, 67, 0.18); }
   .row-empty { background: rgba(128, 128, 128, 0.06); }
+  .row-del .col-ln { background: color-mix(in srgb, var(--vscode-editor-background) 84%, #f14c4c); }
+  .row-add .col-ln { background: color-mix(in srgb, var(--vscode-editor-background) 80%, #2ea043); }
+  .row-mod-left .col-ln { background: color-mix(in srgb, var(--vscode-editor-background) 84%, #388bfd); }
+  .row-mod-right .col-ln { background: color-mix(in srgb, var(--vscode-editor-background) 82%, #2ea043); }
   .apply-btn {
     background: #2e7d32;
     color: #fff;
@@ -326,10 +348,8 @@ export class DiffPanel {
     line-height: 16px;
   }
   .apply-btn:hover { background: #388e3c; transform: scale(1.06); }
-  .hunk-active td {
-    box-shadow: inset 0 1px 0 #3574f0;
-  }
   .no-diff {
+    grid-column: 1 / -1;
     padding: 40px;
     text-align: center;
     opacity: 0.65;
@@ -360,8 +380,10 @@ export class DiffPanel {
     <div class="pane-header" id="rightHeader">目标分支</div>
   </div>
 
-  <div class="diff-scroll" id="diffScroll">
-    <div class="no-diff">正在加载差异...</div>
+  <div class="diff-body" id="diffBody">
+    <div class="pane-scroll" id="leftPane"><div class="pane-inner" id="leftInner"></div></div>
+    <div class="gutter-scroll" id="gutterPane"><div id="gutterInner"></div></div>
+    <div class="pane-scroll" id="rightPane"><div class="pane-inner" id="rightInner"></div></div>
   </div>
 </div>
 
@@ -383,7 +405,36 @@ export class DiffPanel {
   const btnRefresh = document.getElementById('btnRefresh');
   const leftHeader = document.getElementById('leftHeader');
   const rightHeader = document.getElementById('rightHeader');
-  const diffScroll = document.getElementById('diffScroll');
+  const leftPane = document.getElementById('leftPane');
+  const gutterPane = document.getElementById('gutterPane');
+  const rightPane = document.getElementById('rightPane');
+  const leftInner = document.getElementById('leftInner');
+  const gutterInner = document.getElementById('gutterInner');
+  const rightInner = document.getElementById('rightInner');
+
+  // Synchronized vertical & horizontal scrolling across Left, Center Gutter, and Right panes
+  let syncingFrom = null;
+  leftPane.addEventListener('scroll', () => {
+    if (syncingFrom === 'right') return;
+    syncingFrom = 'left';
+    gutterPane.scrollTop = leftPane.scrollTop;
+    rightPane.scrollTop = leftPane.scrollTop;
+    rightPane.scrollLeft = leftPane.scrollLeft;
+    requestAnimationFrame(() => { syncingFrom = null; });
+  });
+  rightPane.addEventListener('scroll', () => {
+    if (syncingFrom === 'left') return;
+    syncingFrom = 'right';
+    gutterPane.scrollTop = rightPane.scrollTop;
+    leftPane.scrollTop = rightPane.scrollTop;
+    leftPane.scrollLeft = rightPane.scrollLeft;
+    requestAnimationFrame(() => { syncingFrom = null; });
+  });
+  gutterPane.addEventListener('wheel', (e) => {
+    e.preventDefault();
+    leftPane.scrollTop += e.deltaY;
+    leftPane.scrollLeft += e.deltaX;
+  }, { passive: false });
 
   btnPrevFile.addEventListener('click', () => {
     if (state && state.currentIndex > 0) {
@@ -406,7 +457,7 @@ export class DiffPanel {
     if (changeHunkIds.length === 0) return;
     activeHunkCursor = (activeHunkCursor + delta + changeHunkIds.length) % changeHunkIds.length;
     const id = changeHunkIds[activeHunkCursor];
-    const el = document.querySelector('tr[data-hunk-start="' + id + '"]');
+    const el = leftInner.querySelector('[data-hunk-start="' + id + '"]');
     if (el) {
       el.scrollIntoView({ behavior: 'smooth', block: 'center' });
     }
@@ -453,31 +504,36 @@ export class DiffPanel {
     diffCount.textContent = changeHunkIds.length + ' 个差异';
     btnApplyAll.disabled = changeHunkIds.length === 0;
 
+    leftInner.innerHTML = '';
+    gutterInner.innerHTML = '';
+    rightInner.innerHTML = '';
+
     if (hunks.length === 0 || (hunks.length === 1 && hunks[0].type === 'equal' && hunks[0].leftLines.length === 0)) {
-      diffScroll.innerHTML = '<div class="no-diff">文件内容为空或完全一致</div>';
+      leftInner.innerHTML = '<div class="no-diff">文件内容为空或完全一致</div>';
       return;
     }
 
-    const table = document.createElement('table');
-    table.className = 'diff-table';
-
-    const colgroup = document.createElement('colgroup');
-    colgroup.innerHTML = '<col style="width:46px"><col><col style="width:42px"><col style="width:46px"><col>';
-    table.appendChild(colgroup);
-
-    const tbody = document.createElement('tbody');
+    const fragL = document.createDocumentFragment();
+    const fragG = document.createDocumentFragment();
+    const fragR = document.createDocumentFragment();
 
     for (const h of hunks) {
       if (h.type === 'equal') {
         for (let i = 0; i < h.leftLines.length; i++) {
-          const tr = document.createElement('tr');
-          tr.innerHTML =
-            '<td class="col-ln">' + (h.leftStart + i + 1) + '</td>' +
-            '<td class="col-code">' + escapeHtml(h.leftLines[i]) + '</td>' +
-            '<td class="col-mid"></td>' +
-            '<td class="col-ln">' + (h.rightStart + i + 1) + '</td>' +
-            '<td class="col-code">' + escapeHtml(h.rightLines[i]) + '</td>';
-          tbody.appendChild(tr);
+          const rowL = document.createElement('div');
+          rowL.className = 'diff-row';
+          rowL.innerHTML = '<span class="col-ln">' + (h.leftStart + i + 1) + '</span><span class="col-code">' + escapeHtml(h.leftLines[i]) + '</span>';
+
+          const rowG = document.createElement('div');
+          rowG.className = 'gutter-row';
+
+          const rowR = document.createElement('div');
+          rowR.className = 'diff-row';
+          rowR.innerHTML = '<span class="col-ln">' + (h.rightStart + i + 1) + '</span><span class="col-code">' + escapeHtml(h.rightLines[i]) + '</span>';
+
+          fragL.appendChild(rowL);
+          fragG.appendChild(rowG);
+          fragR.appendChild(rowR);
         }
       } else {
         const maxRows = Math.max(h.leftLines.length, h.rightLines.length, 1);
@@ -485,25 +541,19 @@ export class DiffPanel {
         const isPureDel = h.rightLines.length === 0;
 
         for (let i = 0; i < maxRows; i++) {
-          const tr = document.createElement('tr');
-          if (i === 0) tr.setAttribute('data-hunk-start', String(h.id));
-
           const hasL = i < h.leftLines.length;
           const hasR = i < h.rightLines.length;
 
           const leftCls = hasL ? (isPureDel ? 'row-del' : 'row-mod-left') : 'row-empty';
           const rightCls = hasR ? (isPureAdd ? 'row-add' : 'row-mod-right') : 'row-empty';
 
-          const tdLnL = document.createElement('td');
-          tdLnL.className = 'col-ln ' + leftCls;
-          tdLnL.textContent = hasL ? String(h.leftStart + i + 1) : '';
+          const rowL = document.createElement('div');
+          rowL.className = 'diff-row ' + leftCls;
+          if (i === 0) rowL.setAttribute('data-hunk-start', String(h.id));
+          rowL.innerHTML = '<span class="col-ln">' + (hasL ? String(h.leftStart + i + 1) : '') + '</span><span class="col-code">' + (hasL ? escapeHtml(h.leftLines[i]) : '') + '</span>';
 
-          const tdCodeL = document.createElement('td');
-          tdCodeL.className = 'col-code ' + leftCls;
-          tdCodeL.textContent = hasL ? h.leftLines[i] : '';
-
-          const tdMid = document.createElement('td');
-          tdMid.className = 'col-mid';
+          const rowG = document.createElement('div');
+          rowG.className = 'gutter-row';
           if (i === 0) {
             const btn = document.createElement('button');
             btn.className = 'apply-btn';
@@ -512,30 +562,23 @@ export class DiffPanel {
             btn.addEventListener('click', () => {
               vscode.postMessage({ type: 'applyHunkFromRight', hunkId: h.id });
             });
-            tdMid.appendChild(btn);
+            rowG.appendChild(btn);
           }
 
-          const tdLnR = document.createElement('td');
-          tdLnR.className = 'col-ln ' + rightCls;
-          tdLnR.textContent = hasR ? String(h.rightStart + i + 1) : '';
+          const rowR = document.createElement('div');
+          rowR.className = 'diff-row ' + rightCls;
+          rowR.innerHTML = '<span class="col-ln">' + (hasR ? String(h.rightStart + i + 1) : '') + '</span><span class="col-code">' + (hasR ? escapeHtml(h.rightLines[i]) : '') + '</span>';
 
-          const tdCodeR = document.createElement('td');
-          tdCodeR.className = 'col-code ' + rightCls;
-          tdCodeR.textContent = hasR ? h.rightLines[i] : '';
-
-          tr.appendChild(tdLnL);
-          tr.appendChild(tdCodeL);
-          tr.appendChild(tdMid);
-          tr.appendChild(tdLnR);
-          tr.appendChild(tdCodeR);
-          tbody.appendChild(tr);
+          fragL.appendChild(rowL);
+          fragG.appendChild(rowG);
+          fragR.appendChild(rowR);
         }
       }
     }
 
-    table.appendChild(tbody);
-    diffScroll.innerHTML = '';
-    diffScroll.appendChild(table);
+    leftInner.appendChild(fragL);
+    gutterInner.appendChild(fragG);
+    rightInner.appendChild(fragR);
   }
 
   function escapeHtml(s) {
