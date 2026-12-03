@@ -5,6 +5,7 @@ import { DiscoveredRepo, discoverGitRepos } from './git/repoDiscovery';
 import { SubrepoService } from './git/subrepoService';
 import { ComparePanel } from './views/comparePanel';
 import { DiffPanel } from './views/diffPanel';
+import { HistoryViewProvider } from './views/historyViewProvider';
 import { MainViewProvider } from './views/mainViewProvider';
 import { MergePanel } from './views/mergePanel';
 
@@ -99,12 +100,14 @@ export function activate(context: vscode.ExtensionContext): void {
   };
 
   let mainProvider: MainViewProvider;
+  let historyProvider: HistoryViewProvider;
 
   const refreshAll = async () => {
     rescanRepos();
     await Promise.all([
       updateStatusBar(),
-      mainProvider.refresh()
+      mainProvider.refresh(),
+      historyProvider.refresh()
     ]);
   };
 
@@ -213,6 +216,9 @@ export function activate(context: vscode.ExtensionContext): void {
       onOpenThreeWayMerge: (filePath) => {
         void openMergeForFile(filePath);
       },
+      onOpenHistory: () => {
+        void historyProvider.openInBottomPanel();
+      },
       onCompareWithCurrent: (branchName) => {
         const repo = getActiveRepo();
         void ComparePanel.show(
@@ -235,9 +241,41 @@ export function activate(context: vscode.ExtensionContext): void {
     }
   );
 
+  historyProvider = new HistoryViewProvider(
+    () => getGitService(),
+    {
+      onCompareCommitWithWorkingTree: (commitHash) => {
+        void openDiffWithRef(commitHash);
+      },
+      onOpenCommitFileDiff: (commitHash, parentHash, files, index) => {
+        const repo = getActiveRepo();
+        void DiffPanel.show(
+          () => getGitService(repo?.path),
+          commitHash,
+          files,
+          index,
+          () => {
+            void refreshAll();
+          },
+          undefined,
+          parentHash
+        );
+      },
+      onAfterGitChange: () => {
+        void refreshAll();
+      }
+    }
+  );
+
   context.subscriptions.push(
     vscode.window.registerWebviewViewProvider(MainViewProvider.viewType, mainProvider, {
       webviewOptions: { retainContextWhenHidden: true }
+    }),
+    vscode.window.registerWebviewViewProvider(HistoryViewProvider.viewType, historyProvider, {
+      webviewOptions: { retainContextWhenHidden: true }
+    }),
+    vscode.commands.registerCommand('gitJetStyle.openHistory', () => {
+      void historyProvider.openInBottomPanel();
     }),
     vscode.commands.registerCommand('gitJetStyle.openBranchesPopup', () => {
       void mainProvider.focusTab('branches');

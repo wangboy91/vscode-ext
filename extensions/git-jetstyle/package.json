@@ -2,7 +2,7 @@
   "name": "git-jetstyle",
   "displayName": "Git-JetStyle",
   "description": "Clean, JetBrains-style Git workflow for VS Code: branch tree popup, checkbox commit panel, cross-branch diff with << apply, and 3-way merge editor.",
-  "version": "0.2.15",
+  "version": "0.2.16",
   "publisher": "wangboy91",
   "license": "MIT",
   "homepage": "https://github.com/wangboy91/vscode-ext/tree/main/extensions/git-jetstyle#readme",
@@ -45,6 +45,13 @@
           "title": "Git-JetStyle",
           "icon": "media/activity-icon.svg"
         }
+      ],
+      "panel": [
+        {
+          "id": "git-jetstyle-history",
+          "title": "Git-JetStyle 历史",
+          "icon": "media/activity-icon.svg"
+        }
       ]
     },
     "views": {
@@ -54,9 +61,21 @@
           "id": "gitJetStyle.mainView",
           "name": "Git-JetStyle"
         }
+      ],
+      "git-jetstyle-history": [
+        {
+          "type": "webview",
+          "id": "gitJetStyle.historyView",
+          "name": "日志 (Log)"
+        }
       ]
     },
     "commands": [
+      {
+        "command": "gitJetStyle.openHistory",
+        "title": "Git-JetStyle: 查看提交历史 (Git Log)",
+        "icon": "$(history)"
+      },
       {
         "command": "gitJetStyle.openBranchesPopup",
         "title": "Git-JetStyle: 打开分支树面板 (Branches)",

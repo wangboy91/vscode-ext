@@ -7,6 +7,7 @@ export class DiffPanel {
   private readonly panel: vscode.WebviewPanel;
   private files: DiffFileEntry[] = [];
   private currentIndex = 0;
+  private leftRef: string | undefined; // undefined = Working Tree; string = historical commit ref (read-only)
   private targetRef = 'HEAD';
   private undoStack: Map<string, string[]> = new Map();
   private onActiveFileChanged?: (index: number) => void;
@@ -96,10 +97,11 @@ export class DiffPanel {
     files: DiffFileEntry[],
     initialIndex: number,
     onFileModified: () => void,
-    onActiveFileChanged?: (index: number) => void
+    onActiveFileChanged?: (index: number) => void,
+    leftRef?: string
   ): Promise<void> {
     if (files.length === 0) {
-      vscode.window.showInformationMessage(`当前工作树与 '${targetRef}' 没有任何差异`);
+      vscode.window.showInformationMessage(`没有任何文件差异`);
       return;
     }
 
@@ -111,6 +113,7 @@ export class DiffPanel {
     }
 
     const inst = DiffPanel.currentPanel;
+    inst.leftRef = leftRef;
     inst.targetRef = targetRef;
     inst.files = files;
     inst.currentIndex = Math.max(0, Math.min(initialIndex, files.length - 1));
@@ -178,8 +181,11 @@ export class DiffPanel {
       return;
     }
 
-    const leftText = git.getWorkingTreeFileContent(entry.path);
-    const rightText = await git.getFileContentAtRef(this.targetRef, entry.oldPath || entry.path);
+    const isReadOnlyCommitDiff = typeof this.leftRef === 'string';
+    const leftText = isReadOnlyCommitDiff
+      ? (this.leftRef ? await git.getFileContentAtRef(this.leftRef, entry.oldPath || entry.path) : '')
+      : git.getWorkingTreeFileContent(entry.path);
+    const rightText = await git.getFileContentAtRef(this.targetRef, entry.path);
     const hunks: DiffHunk[] = computeDiffHunks(leftText, rightText);
     const fileName = entry.path.split('/').pop() || entry.path;
 
@@ -187,13 +193,17 @@ export class DiffPanel {
 
     this.panel.webview.postMessage({
       type: 'render',
-      targetRef: this.targetRef,
+      leftLabel: isReadOnlyCommitDiff
+        ? (this.leftRef ? `🔒 ${this.leftRef.slice(0, 7)} (父提交): ${entry.oldPath || entry.path}` : '(新增文件)')
+        : `当前版本: ${entry.path}`,
+      targetRef: isReadOnlyCommitDiff ? `${this.targetRef.slice(0, 7)} (当前提交)` : this.targetRef,
+      readOnly: isReadOnlyCommitDiff,
       files: this.files,
       currentIndex: this.currentIndex,
       currentFile: entry,
       hunks,
       focusHunk,
-      canUndo: (this.undoStack.get(entry.path)?.length || 0) > 0
+      canUndo: !isReadOnlyCommitDiff && (this.undoStack.get(entry.path)?.length || 0) > 0
     });
   }
 
@@ -547,13 +557,15 @@ export class DiffPanel {
       fileSelect.appendChild(opt);
     });
 
-    leftHeader.textContent = '当前版本: ' + currentFile.path;
+    leftHeader.textContent = state.leftLabel || ('当前版本: ' + currentFile.path);
     rightHeader.textContent = '🔒 ' + targetRef;
 
     changeHunkIds = hunks.filter(h => h.type === 'change').map(h => h.id);
     activeHunkCursor = -1;
     diffCount.textContent = changeHunkIds.length + ' 个差异';
-    btnApplyAll.disabled = changeHunkIds.length === 0;
+    btnApplyAll.disabled = !!state.readOnly || changeHunkIds.length === 0;
+    btnApplyAll.style.display = state.readOnly ? 'none' : '';
+    btnUndo.style.display = state.readOnly ? 'none' : '';
 
     leftInner.innerHTML = '';
     gutterInner.innerHTML = '';
@@ -605,7 +617,7 @@ export class DiffPanel {
 
           const rowG = document.createElement('div');
           rowG.className = 'gutter-row';
-          if (i === 0) {
+          if (i === 0 && !state.readOnly) {
             const btn = document.createElement('button');
             btn.className = 'apply-btn';
             btn.textContent = '<<';

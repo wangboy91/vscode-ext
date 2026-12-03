@@ -17,6 +17,7 @@ export interface MainViewCallbacks {
   onOpenFileDiff: (filePath: string) => void;
   onSelectDiffSessionFile: (index: number) => void;
   onOpenThreeWayMerge: (filePath: string) => void;
+  onOpenHistory: () => void;
   onCompareWithCurrent: (branchName: string) => void;
   onCompareWithWorkingTree: (branchName: string) => void;
   onAfterGitChange: () => void;
@@ -75,6 +76,9 @@ export class MainViewProvider implements vscode.WebviewViewProvider {
           case 'closeDiffSession':
             this.diffSession = null;
             this.view?.webview.postMessage({ type: 'diffSession', session: null });
+            break;
+          case 'openHistory':
+            this.callbacks.onOpenHistory();
             break;
 
           // ===== Multi-Independent-Repo actions =====
@@ -1582,8 +1586,7 @@ export class MainViewProvider implements vscode.WebviewViewProvider {
       <input class="search-input" id="searchInput" placeholder="搜索分支和操作..." />
     </div>
     <div class="quick-actions">
-      <div class="action-item" id="actPull"><span>⬇ 更新项目... (Pull)</span></div>
-      <div class="action-item" id="actPush"><span>↗ 推送... (Push)</span></div>
+      <div class="action-item" id="actHistory"><span>📜 查看提交历史 (Git Log)...</span></div>
       <div class="action-item" id="actFetch"><span>↻ 获取远程分支 (Fetch)</span></div>
       <div class="divider"></div>
       <div class="action-item" id="actNew"><span>＋ 新建分支...</span></div>
@@ -1874,8 +1877,7 @@ export class MainViewProvider implements vscode.WebviewViewProvider {
     }
   });
 
-  document.getElementById('actPull').addEventListener('click', () => vscode.postMessage({ type: 'pull' }));
-  document.getElementById('actPush').addEventListener('click', () => vscode.postMessage({ type: 'pushCurrent' }));
+  document.getElementById('actHistory').addEventListener('click', () => vscode.postMessage({ type: 'openHistory' }));
   document.getElementById('actFetch').addEventListener('click', () => vscode.postMessage({ type: 'fetch' }));
   document.getElementById('actNew').addEventListener('click', () => vscode.postMessage({ type: 'createBranch' }));
   document.getElementById('actRev').addEventListener('click', () => vscode.postMessage({ type: 'checkoutRevision' }));

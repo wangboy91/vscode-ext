@@ -36,6 +36,17 @@ export interface GitCommitSummary {
   subject: string;
 }
 
+export interface GitLogEntry {
+  hash: string;
+  shortHash: string;
+  parents: string[];
+  author: string;
+  email: string;
+  date: string;
+  subject: string;
+  refs: string[];
+}
+
 export interface BranchCompareResult {
   currentBranch: string;
   targetBranch: string;
@@ -394,6 +405,108 @@ export class GitService {
 
   async cherryPick(commitHash: string): Promise<string> {
     return this.runGit(['cherry-pick', commitHash]);
+  }
+
+  async resetBranch(commitHash: string, mode: 'soft' | 'mixed' | 'hard'): Promise<string> {
+    return this.runGit(['reset', `--${mode}`, commitHash]);
+  }
+
+  async revertCommit(commitHash: string): Promise<string> {
+    return this.runGit(['revert', '--no-edit', commitHash]);
+  }
+
+  async createTag(tagName: string, commitHash: string): Promise<string> {
+    return this.runGit(['tag', tagName, commitHash]);
+  }
+
+  async getCommitLog(options: { branch?: string; query?: string; limit?: number } = {}): Promise<GitLogEntry[]> {
+    const limit = options.limit || 120;
+    const args = [
+      'log',
+      `--max-count=${limit}`,
+      '--date=format:%Y/%m/%d %H:%M',
+      '--pretty=format:%H%x1f%h%x1f%P%x1f%an%x1f%ae%x1f%ad%x1f%s%x1f%D'
+    ];
+
+    if (options.branch && options.branch !== '__ALL__') {
+      args.push(options.branch);
+    } else {
+      args.push('--all');
+    }
+
+    const out = await this.runGit(args, true);
+    const q = (options.query || '').trim().toLowerCase();
+    const entries: GitLogEntry[] = [];
+
+    for (const line of out.split(/\r?\n/)) {
+      if (!line.trim()) {
+        continue;
+      }
+      const parts = line.split('\x1f');
+      if (parts.length < 7) {
+        continue;
+      }
+      const [hash, shortHash, parentsRaw, author, email, date, subject, refsRaw] = parts;
+      const refs = (refsRaw || '')
+        .split(',')
+        .map((r) => r.trim())
+        .filter((r) => r.length > 0);
+
+      if (q) {
+        const hay = `${hash} ${shortHash} ${author} ${subject} ${refs.join(' ')}`.toLowerCase();
+        if (!hay.includes(q)) {
+          continue;
+        }
+      }
+
+      entries.push({
+        hash,
+        shortHash,
+        parents: (parentsRaw || '').split(' ').filter(Boolean),
+        author: author || '',
+        email: email || '',
+        date: date || '',
+        subject: subject || '',
+        refs
+      });
+    }
+
+    return entries;
+  }
+
+  async getCommitDetails(commitHash: string): Promise<{ files: DiffFileEntry[]; body: string; parentHash: string }> {
+    const [filesRaw, bodyRaw, parentRaw] = await Promise.all([
+      this.runGit(['diff-tree', '--no-commit-id', '--name-status', '-r', '--root', commitHash], true),
+      this.runGit(['log', '-1', '--pretty=%B', commitHash], true),
+      this.runGit(['rev-parse', '--verify', `${commitHash}^`], true)
+    ]);
+
+    const files: DiffFileEntry[] = [];
+    for (const line of filesRaw.split(/\r?\n/)) {
+      if (!line.trim()) {
+        continue;
+      }
+      const parts = line.split('\t');
+      const code = (parts[0] || 'M')[0] as 'M' | 'A' | 'D' | 'R';
+      if (code === 'R' && parts.length >= 3) {
+        files.push({
+          status: 'R',
+          oldPath: unquoteGitPath(parts[1]).replace(/\\/g, '/'),
+          path: unquoteGitPath(parts[2]).replace(/\\/g, '/')
+        });
+      } else if (parts.length >= 2) {
+        files.push({
+          status: code,
+          path: unquoteGitPath(parts[1]).replace(/\\/g, '/')
+        });
+      }
+    }
+
+    return {
+      files,
+      body: bodyRaw.trim(),
+      parentHash: parentRaw.trim()
+    };
   }
 
   async compareBranches(currentBranch: string, targetBranch: string): Promise<BranchCompareResult> {
