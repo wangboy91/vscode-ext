@@ -929,13 +929,26 @@ export class MainViewProvider implements vscode.WebviewViewProvider {
   }
   .sync-wrap {
     position: relative;
+    display: none;
+  }
+  .sync-inline {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    flex-shrink: 0;
+  }
+  .context-bar.is-narrow .sync-inline {
+    display: none;
+  }
+  .context-bar.is-narrow .sync-wrap {
+    display: inline-block;
   }
   .sync-btn {
     background: var(--vscode-button-secondaryBackground, rgba(128,128,128,0.14));
     color: var(--vscode-foreground);
     border: 1px solid var(--vscode-panel-border, rgba(128,128,128,0.28));
     border-radius: 4px;
-    padding: 3px 6px;
+    padding: 3px 7px;
     font-size: 11.5px;
     cursor: pointer;
     display: inline-flex;
@@ -1370,11 +1383,18 @@ export class MainViewProvider implements vscode.WebviewViewProvider {
 </head>
 <body>
 <div class="shell">
-  <!-- Row 1: Repo Switcher (if multi-repo) + Branch Switcher + Sync Actions -->
-  <div class="context-bar">
+  <!-- Row 1: Repo Switcher (if multi-repo) + Branch Switcher + Responsive Sync Actions -->
+  <div class="context-bar" id="contextBar">
     <select class="repo-select" id="repoSelect" style="display:none;" title="切换当前操作的独立 Git 仓库"></select>
     <button class="branch-pill" id="branchPill" title="点击切换「提交 / 分支」视图">- ▾</button>
     <span class="spacer"></span>
+    <!-- Expanded inline buttons (default when sidebar has enough width) -->
+    <div class="sync-inline" id="syncInline">
+      <button class="sync-btn" id="inlinePull" title="拉取 (git pull)">⬇ 拉取</button>
+      <button class="sync-btn" id="inlinePush" title="推送 (git push)">⬆ 推送</button>
+      <button class="sync-btn" id="inlineSync" title="同步 (先拉取再推送)">↻ 同步</button>
+    </div>
+    <!-- Collapsed dropdown (auto-shown when sidebar is dragged narrow) -->
     <div class="sync-wrap" id="syncWrap">
       <button class="sync-btn" id="syncMenuBtn" title="拉取 / 推送 / 同步">⇅ ▾</button>
       <div class="sync-menu" id="syncMenu">
@@ -1507,6 +1527,10 @@ export class MainViewProvider implements vscode.WebviewViewProvider {
   let selectedBranchKey = null;
   let collapsedBranchFolders = new Set();
 
+  const contextBar = document.getElementById('contextBar');
+  const inlinePull = document.getElementById('inlinePull');
+  const inlinePush = document.getElementById('inlinePush');
+  const inlineSync = document.getElementById('inlineSync');
   const repoSelect = document.getElementById('repoSelect');
   const indepRepoBlock = document.getElementById('indepRepoBlock');
   const indepRepoTitle = document.getElementById('indepRepoTitle');
@@ -1613,6 +1637,24 @@ export class MainViewProvider implements vscode.WebviewViewProvider {
     syncMenu.classList.remove('open');
     vscode.postMessage({ type: 'syncCurrent' });
   });
+  inlinePull.addEventListener('click', () => vscode.postMessage({ type: 'pull' }));
+  inlinePush.addEventListener('click', () => vscode.postMessage({ type: 'pushCurrent' }));
+  inlineSync.addEventListener('click', () => vscode.postMessage({ type: 'syncCurrent' }));
+
+  function updateResponsiveSyncBar() {
+    const hasRepoPicker = repoSelect.style.display !== 'none';
+    const threshold = hasRepoPicker ? 390 : 285;
+    const narrow = contextBar.clientWidth < threshold;
+    contextBar.classList.toggle('is-narrow', narrow);
+    if (!narrow) {
+      syncMenu.classList.remove('open');
+    }
+  }
+  if (typeof ResizeObserver !== 'undefined') {
+    new ResizeObserver(updateResponsiveSyncBar).observe(contextBar);
+  }
+  window.addEventListener('resize', updateResponsiveSyncBar);
+  updateResponsiveSyncBar();
 
   function updateFileViewModeUI() {
     btnModeTree.classList.toggle('active-mode', fileViewMode === 'tree');
@@ -1717,6 +1759,9 @@ export class MainViewProvider implements vscode.WebviewViewProvider {
       pullCount.textContent = ab.behind > 0 ? ab.behind + '↓' : '';
       pushCount.textContent = ab.ahead > 0 ? ab.ahead + '↑' : '';
       syncCount.textContent = (ab.behind > 0 || ab.ahead > 0) ? (ab.behind + '↓ ' + ab.ahead + '↑') : '';
+      inlinePull.textContent = ab.behind > 0 ? ('⬇ 拉取 ' + ab.behind) : '⬇ 拉取';
+      inlinePush.textContent = ab.ahead > 0 ? ('⬆ 推送 ' + ab.ahead) : '⬆ 推送';
+      inlineSync.textContent = '↻ 同步';
       allFiles = msg.files || [];
       branches = msg.branches || [];
       subrepos = msg.subrepos || [];
@@ -1737,6 +1782,7 @@ export class MainViewProvider implements vscode.WebviewViewProvider {
       } else {
         repoSelect.style.display = 'none';
       }
+      updateResponsiveSyncBar();
 
       const multiCount = independentRepos.length > 1 ? independentRepos.length : subrepos.length;
       subrepoCountBadge.textContent = String(multiCount);
