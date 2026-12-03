@@ -177,6 +177,8 @@ export type ExtensionToWebviewMessage =
 export type WebviewToExtensionMessage =
   | { type: 'ready' }
   | { type: 'sendMessage'; text: string; attachments?: AttachedContext[]; images?: ImageAttachment[] }
+  | { type: 'steerMessage'; text: string; attachments?: AttachedContext[]; images?: ImageAttachment[] }
+  | { type: 'promoteQueued'; text: string }
   | { type: 'interrupt' }
   | { type: 'newSession' }
   | { type: 'loadSession'; sessionId: string }

@@ -79,6 +79,18 @@ export const App: React.FC = () => {
     setHistoryOpen(false);
   };
 
+  const handleSteer = (text: string) => {
+    vscode.postMessage({
+      type: 'steerMessage',
+      text,
+      attachments: attachments.length > 0 ? attachments : undefined,
+      images: images.length > 0 ? images : undefined,
+    });
+    setAttachments([]);
+    setImages([]);
+    setHistoryOpen(false);
+  };
+
   const handleToggleHistory = () => {
     setHistoryOpen((prev) => {
       const next = !prev;
@@ -201,6 +213,10 @@ export const App: React.FC = () => {
         images={images}
         queuedMessages={state.queuedMessages}
         onSend={handleSend}
+        onSteer={handleSteer}
+        onPromoteQueued={(text) =>
+          vscode.postMessage({ type: 'promoteQueued', text })
+        }
         onInterrupt={() => vscode.postMessage({ type: 'interrupt' })}
         onPickFiles={() => vscode.postMessage({ type: 'pickFiles' })}
         onPickImages={() => vscode.postMessage({ type: 'pickImages' })}

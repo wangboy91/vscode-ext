@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.8
+
+- Added **Steer (立即插队)** alongside **Queue (排队等待)** while Droid is working: press `Enter` (or click `↑`) to queue after the current turn, or press `Ctrl+Enter` (or click `⚡ 插队`) to interrupt and immediately execute your new instruction.
+- Upgraded the queued-messages banner to preview queued instruction text and include a one-click `立即插队` button.
+
 ## 0.1.7
 
 - Added full `droid.ask_user` (`AskUser`) interactive question card support with single/multi-select options, descriptions, custom text input, and exact `{ cancelled, answers }` JSON-RPC responses (fixes `Error: AskUser cancelled`).

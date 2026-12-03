@@ -2,6 +2,7 @@ import React, { useMemo, useRef, useState } from 'react';
 import {
   ArrowUp,
   Square,
+  Zap,
   Paperclip,
   ImagePlus,
   X,
@@ -29,6 +30,8 @@ interface Props {
   images: ImageAttachment[];
   queuedMessages: Array<{ id?: string; text: string }>;
   onSend: (text: string) => void;
+  onSteer: (text: string) => void;
+  onPromoteQueued: (text: string) => void;
   onInterrupt: () => void;
   onPickFiles: () => void;
   onPickImages: () => void;
@@ -93,6 +96,8 @@ export const Composer: React.FC<Props> = ({
   images,
   queuedMessages,
   onSend,
+  onSteer,
+  onPromoteQueued,
   onInterrupt,
   onPickFiles,
   onPickImages,
@@ -122,9 +127,13 @@ export const Composer: React.FC<Props> = ({
 
   const canSend = !disabled && (text.trim().length > 0 || images.length > 0);
 
-  const handleSubmit = () => {
+  const handleSubmit = (steerNow = false) => {
     if (!canSend) return;
-    onSend(text.trim());
+    if (steerNow && isBusy) {
+      onSteer(text.trim());
+    } else {
+      onSend(text.trim());
+    }
     setText('');
     if (inputRef.current) {
       inputRef.current.style.height = 'auto';
@@ -132,9 +141,14 @@ export const Composer: React.FC<Props> = ({
   };
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && isBusy && !composingRef.current) {
+      e.preventDefault();
+      handleSubmit(true);
+      return;
+    }
     if (e.key === 'Enter' && !e.shiftKey && !composingRef.current) {
       e.preventDefault();
-      handleSubmit();
+      handleSubmit(false);
     }
   };
 
@@ -198,7 +212,29 @@ export const Composer: React.FC<Props> = ({
     <div className="composer-container">
       {queuedMessages.length > 0 && (
         <div className="queued-banner">
-          已排队 {queuedMessages.length} 条后续指令，当前任务完成后自动执行
+          <div className="queued-header">
+            <span>已排队 {queuedMessages.length} 条后续指令（当前任务完成后自动执行）</span>
+          </div>
+          <div className="queued-items">
+            {queuedMessages.map((q, idx) => (
+              <div key={q.id || idx} className="queued-item-row">
+                <span className="queued-item-text" title={q.text}>
+                  {q.text || '(排队消息)'}
+                </span>
+                {idx === 0 && isBusy && (
+                  <button
+                    type="button"
+                    className="queued-steer-btn"
+                    onClick={() => onPromoteQueued(q.text)}
+                    title="打断当前任务并立即执行此条指令"
+                  >
+                    <Zap size={11} />
+                    <span>立即插队</span>
+                  </button>
+                )}
+              </div>
+            ))}
+          </div>
         </div>
       )}
 
@@ -270,7 +306,7 @@ export const Composer: React.FC<Props> = ({
           disabled={disabled}
           placeholder={
             isBusy
-              ? '提出后续变更要求（支持 Ctrl+V 粘贴截图）...'
+              ? '输入后续指令：Enter 排队等待，Ctrl+Enter 立即插队执行...'
               : '向 Droid 下达任务，支持 Ctrl+V 粘贴截图，Enter 发送...'
           }
           onChange={handleInput}
@@ -360,6 +396,17 @@ export const Composer: React.FC<Props> = ({
           </div>
 
           <div className="composer-submit">
+            {isBusy && canSend && (
+              <button
+                type="button"
+                className="steer-btn"
+                onClick={() => handleSubmit(true)}
+                title="打断当前任务并立即插队执行 (Ctrl+Enter)"
+              >
+                <Zap size={12} />
+                <span>插队</span>
+              </button>
+            )}
             {isBusy && (
               <button
                 type="button"
@@ -373,9 +420,9 @@ export const Composer: React.FC<Props> = ({
             <button
               type="button"
               className="send-btn"
-              onClick={handleSubmit}
+              onClick={() => handleSubmit(false)}
               disabled={!canSend}
-              title="发送"
+              title={isBusy ? '加入队列等待当前任务完成 (Enter)' : '发送 (Enter)'}
             >
               <ArrowUp size={14} />
             </button>

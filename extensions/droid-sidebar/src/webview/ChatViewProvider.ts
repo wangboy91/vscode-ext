@@ -162,6 +162,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
   private activeEditor?: ActiveEditorInfo;
 
   private pushTimer: NodeJS.Timeout | null = null;
+  private idleWaiters: Array<() => void> = [];
 
   constructor(private readonly context: vscode.ExtensionContext) {
     this.store = new SessionStore(context.globalState);
@@ -378,6 +379,28 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
         break;
       }
 
+      case 'steerMessage': {
+        if (this.client?.isRunning() && this.workingState !== 'idle') {
+          await this.client.interrupt().catch(() => {});
+          await this.waitForIdle(1800);
+        }
+        await this.handleSendUserMessage(msg.text, msg.attachments, msg.images);
+        break;
+      }
+
+      case 'promoteQueued': {
+        if (this.client?.isRunning()) {
+          await this.client.interrupt().catch(() => {});
+          await this.waitForIdle(1800);
+          // Give Droid a brief moment to auto-dequeue; if queue was cleared on interrupt, re-send
+          await new Promise((r) => setTimeout(r, 250));
+          if (this.workingState === 'idle' && this.queuedMessages.length === 0 && msg.text) {
+            await this.handleSendUserMessage(msg.text);
+          }
+        }
+        break;
+      }
+
       case 'interrupt': {
         if (this.client?.isRunning()) {
           await this.client.interrupt().catch(() => {});
@@ -577,10 +600,17 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
       case 'queued_messages_changed': {
         const msgs = Array.isArray(n.messages) ? n.messages : [];
         this.queuedMessages = msgs.map((m) => {
-          const obj = m as Record<string, unknown>;
+          if (typeof m === 'string') {
+            return { text: m };
+          }
+          const obj = (m as Record<string, unknown>) || {};
+          const text =
+            typeof obj.text === 'string'
+              ? obj.text
+              : extractTextFromContent(obj.content) || String(obj.message || '');
           return {
             id: typeof obj.id === 'string' ? obj.id : undefined,
-            text: typeof obj.text === 'string' ? obj.text : String(obj.content || ''),
+            text,
           };
         });
         break;
@@ -623,6 +653,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
           this.finalizeStreamingMessages();
           this.finalizeRunningTools('completed');
           this.persistCurrentTimeline();
+          this.resolveIdleWaiters();
         }
         break;
       }
@@ -1097,6 +1128,30 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
           item.output = '执行已中断（上游连接中断或超时）';
         }
       }
+    }
+  }
+
+  private waitForIdle(timeoutMs = 1500): Promise<void> {
+    if (this.workingState === 'idle') {
+      return Promise.resolve();
+    }
+    return new Promise((resolve) => {
+      let done = false;
+      const finish = () => {
+        if (done) return;
+        done = true;
+        clearTimeout(timer);
+        resolve();
+      };
+      const timer = setTimeout(finish, timeoutMs);
+      this.idleWaiters.push(finish);
+    });
+  }
+
+  private resolveIdleWaiters(): void {
+    const waiters = this.idleWaiters.splice(0, this.idleWaiters.length);
+    for (const fn of waiters) {
+      fn();
     }
   }
 
