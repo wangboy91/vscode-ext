@@ -34,11 +34,43 @@ export class MergePanel {
       try {
         if (msg.type === 'ready' || msg.type === 'reload') {
           await this.loadContent();
+        } else if (msg.type === 'deleteFile') {
+          const confirm = await vscode.window.showWarningMessage(
+            `确定要删除文件 '${this.filePath}' 并标记此合并冲突已解决吗？（将执行 git rm）`,
+            { modal: true },
+            '确认删除文件'
+          );
+          if (confirm !== '确认删除文件') {
+            return;
+          }
+          await git.resolveConflictByDelete(this.filePath);
+          vscode.window.showInformationMessage(`已删除文件并解决冲突: ${this.filePath}`);
+          this.onResolved();
+          this.panel.dispose();
         } else if (msg.type === 'saveResolved') {
           const content: string = msg.content ?? '';
           const unresolvedCount: number = msg.unresolvedCount ?? 0;
+          const isDeleteConflict: boolean = !!msg.isDeleteConflict;
 
-          if (unresolvedCount > 0) {
+          // Guard against accidentally saving a 0-byte empty file on delete/modify conflicts
+          if (isDeleteConflict && content.length === 0) {
+            const choice = await vscode.window.showWarningMessage(
+              `检测到删除/修改冲突且最终结果为空，请明确选择操作：`,
+              { modal: true },
+              '删除文件 (git rm)',
+              '保存为空文件 (git add)'
+            );
+            if (choice === '删除文件 (git rm)') {
+              await git.resolveConflictByDelete(this.filePath);
+              vscode.window.showInformationMessage(`已删除文件并解决冲突: ${this.filePath}`);
+              this.onResolved();
+              this.panel.dispose();
+              return;
+            }
+            if (choice !== '保存为空文件 (git add)') {
+              return;
+            }
+          } else if (unresolvedCount > 0) {
             const confirm = await vscode.window.showWarningMessage(
               `还有 ${unresolvedCount} 处冲突未明确选择，确定直接按当前中间结果保存并标记已解决吗？`,
               { modal: true },
@@ -93,6 +125,9 @@ export class MergePanel {
       filePath: this.filePath,
       oursLabel: data.oursLabel,
       theirsLabel: data.theirsLabel,
+      oursDeleted: data.oursDeleted,
+      theirsDeleted: data.theirsDeleted,
+      conflictType: data.conflictType,
       eol,
       regions
     });
@@ -162,6 +197,31 @@ export class MergePanel {
     font-weight: 600;
   }
   .btn-save:hover { background: #388e3c; }
+  .btn-danger {
+    background: #c93b3b;
+    color: #fff;
+    border: 1px solid #c93b3b;
+    font-weight: 600;
+  }
+  .btn-danger:hover { background: #dc4a4a; }
+  .delete-banner {
+    display: none;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 8px 14px;
+    background: rgba(241, 76, 76, 0.12);
+    border-bottom: 1px solid rgba(241, 76, 76, 0.35);
+    font-size: 12.5px;
+    flex-shrink: 0;
+  }
+  .delete-banner.visible { display: flex; }
+  .delete-banner-actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-shrink: 0;
+  }
   .spacer { flex: 1; }
   .col-headers {
     display: grid;
@@ -325,7 +385,16 @@ export class MergePanel {
     <span class="spacer"></span>
     <button class="btn" id="btnAllOurs">全部采用左侧</button>
     <button class="btn" id="btnAllTheirs">全部采用右侧</button>
+    <button class="btn btn-danger" id="btnDeleteFile" style="display:none;" title="接受删除并执行 git rm">🗑 删除文件</button>
     <button class="btn btn-save" id="btnSave">✓ 保存并标记已解决</button>
+  </div>
+
+  <div class="delete-banner" id="deleteBanner">
+    <span id="deleteBannerText"></span>
+    <div class="delete-banner-actions">
+      <button class="btn btn-danger" id="btnBannerDelete">🗑 删除文件 (git rm)</button>
+      <button class="btn" id="btnBannerKeepEmpty">保存为空文件 (git add)</button>
+    </div>
   </div>
 
   <div class="col-headers">
@@ -344,12 +413,28 @@ export class MergePanel {
   let regions = [];
   let eol = '\\n';
   let conflictCursor = -1;
+  let oursDeleted = false;
+  let theirsDeleted = false;
 
   const fileTitle = document.getElementById('fileTitle');
   const statusBadge = document.getElementById('statusBadge');
   const oursHeader = document.getElementById('oursHeader');
   const theirsHeader = document.getElementById('theirsHeader');
   const bodyScroll = document.getElementById('bodyScroll');
+  const btnDeleteFile = document.getElementById('btnDeleteFile');
+  const deleteBanner = document.getElementById('deleteBanner');
+  const deleteBannerText = document.getElementById('deleteBannerText');
+
+  btnDeleteFile.addEventListener('click', () => vscode.postMessage({ type: 'deleteFile' }));
+  document.getElementById('btnBannerDelete').addEventListener('click', () => vscode.postMessage({ type: 'deleteFile' }));
+  document.getElementById('btnBannerKeepEmpty').addEventListener('click', () => {
+    vscode.postMessage({
+      type: 'saveResolved',
+      content: '',
+      unresolvedCount: 0,
+      isDeleteConflict: false
+    });
+  });
 
   document.getElementById('btnPrev').addEventListener('click', () => jumpConflict(-1));
   document.getElementById('btnNext').addEventListener('click', () => jumpConflict(1));
@@ -387,7 +472,8 @@ export class MergePanel {
     vscode.postMessage({
       type: 'saveResolved',
       content: allLines.join(eol),
-      unresolvedCount
+      unresolvedCount,
+      isDeleteConflict: oursDeleted || theirsDeleted
     });
   });
 
@@ -398,7 +484,21 @@ export class MergePanel {
       fileTitle.title = msg.filePath;
       oursHeader.textContent = msg.oursLabel;
       theirsHeader.textContent = msg.theirsLabel;
+      oursDeleted = !!msg.oursDeleted;
+      theirsDeleted = !!msg.theirsDeleted;
       eol = msg.eol || '\\n';
+
+      const isDeleteConflict = oursDeleted || theirsDeleted;
+      btnDeleteFile.style.display = isDeleteConflict ? '' : 'none';
+      deleteBanner.classList.toggle('visible', isDeleteConflict);
+      if (oursDeleted && theirsDeleted) {
+        deleteBannerText.textContent = '⚠ 双方均已删除此文件：可直接点击「删除文件 (git rm)」完成解决。';
+      } else if (oursDeleted) {
+        deleteBannerText.textContent = '⚠ 删除/修改冲突：本地分支已删除此文件，传入分支修改了此文件。若要接受删除，请点击「删除文件 (git rm)」；若要保留，请在下方选定内容后保存。';
+      } else if (theirsDeleted) {
+        deleteBannerText.textContent = '⚠ 修改/删除冲突：本地分支修改了此文件，传入分支已删除此文件。若要接受删除，请点击「删除文件 (git rm)」；若要保留，请在下方选定内容后保存。';
+      }
+
       regions = (msg.regions || []).map(r => ({
         ...r,
         usedOurs: false,

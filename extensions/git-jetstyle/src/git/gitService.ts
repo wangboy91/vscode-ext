@@ -52,6 +52,9 @@ export interface ThreeWayContent {
   working: string;
   oursLabel: string;
   theirsLabel: string;
+  oursDeleted: boolean;
+  theirsDeleted: boolean;
+  conflictType: 'modify-modify' | 'delete-modify' | 'modify-delete' | 'delete-delete';
 }
 
 export class GitService {
@@ -488,6 +491,7 @@ export class GitService {
     let base = '';
     let ours = '';
     let theirs = '';
+    let hasBaseStage = false;
     let hasOursStage = false;
     let hasTheirsStage = false;
 
@@ -505,11 +509,35 @@ export class GitService {
     }
     try {
       base = await this.runGit(['show', `:1:${gitPath}`]);
+      hasBaseStage = true;
     } catch {
       base = '';
     }
 
-    const hasStages = hasOursStage || hasTheirsStage;
+    // Detect delete/modify conflicts from git status porcelain code (DU / UD / DD) and index stages
+    let statusXY = '';
+    try {
+      const stOut = await this.runGit(['status', '--porcelain=v1', '--', gitPath]);
+      const firstLine = stOut.split(/\r?\n/).find((l) => l.length >= 2);
+      if (firstLine) {
+        statusXY = firstLine.slice(0, 2);
+      }
+    } catch {
+      // ignore
+    }
+
+    const oursDeleted = statusXY === 'DU' || statusXY === 'DD' || (hasBaseStage && !hasOursStage);
+    const theirsDeleted = statusXY === 'UD' || statusXY === 'DD' || (hasBaseStage && !hasTheirsStage);
+    const hasStages = hasOursStage || hasTheirsStage || hasBaseStage;
+
+    let conflictType: ThreeWayContent['conflictType'] = 'modify-modify';
+    if (oursDeleted && theirsDeleted) {
+      conflictType = 'delete-delete';
+    } else if (oursDeleted) {
+      conflictType = 'delete-modify';
+    } else if (theirsDeleted) {
+      conflictType = 'modify-delete';
+    }
 
     let theirsLabel = '传入版本 (Theirs)';
     try {
@@ -539,14 +567,31 @@ export class GitService {
       ours,
       theirs,
       working,
-      oursLabel: `本地: ${currentBranch}`,
-      theirsLabel
+      oursLabel: `本地: ${currentBranch}${oursDeleted ? ' (已删除)' : ''}`,
+      theirsLabel: `${theirsLabel}${theirsDeleted ? ' (已删除)' : ''}`,
+      oursDeleted,
+      theirsDeleted,
+      conflictType
     };
   }
 
   async resolveConflictAndStage(filePath: string, resolvedContent: string): Promise<void> {
     this.writeWorkingTreeFileContent(filePath, resolvedContent);
     await this.runGit(['add', '--', filePath.replace(/\\/g, '/')]);
+  }
+
+  async resolveConflictByDelete(filePath: string): Promise<void> {
+    const gitPath = filePath.replace(/\\/g, '/');
+    try {
+      await this.runGit(['rm', '-f', '--', gitPath]);
+    } catch {
+      // Fallback: remove from index if already missing on disk
+      await this.runGit(['rm', '--cached', '-f', '--', gitPath]);
+    }
+    const fullPath = path.join(this.workspaceRoot, filePath);
+    if (fs.existsSync(fullPath)) {
+      fs.rmSync(fullPath, { force: true });
+    }
   }
 }
 
