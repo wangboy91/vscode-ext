@@ -269,62 +269,86 @@ export class MergePanel {
     opacity: 0.6;
     font-weight: 400;
   }
-  .body-scroll {
+  .merge-body {
     flex: 1;
-    overflow-y: auto;
+    min-height: 0;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 48px minmax(0, 1.15fr) 48px minmax(0, 1fr);
+    overflow: hidden;
     font-family: var(--vscode-editor-font-family, Consolas, 'Courier New', monospace);
     font-size: var(--vscode-editor-font-size, 13px);
     line-height: 20px;
   }
-  .region-grid {
-    display: grid;
-    grid-template-columns: 1fr 48px 1.15fr 48px 1fr;
+  .pane-scroll {
+    overflow: auto;
+    height: 100%;
+    position: relative;
+  }
+  .pane-scroll.mid-pane {
+    border-left: 1px solid rgba(128,128,128,0.22);
+    border-right: 1px solid rgba(128,128,128,0.22);
+  }
+  .gutter-scroll {
+    overflow: hidden;
+    height: 100%;
+    background: var(--vscode-editorGutter-background, rgba(128,128,128,0.06));
+    user-select: none;
+  }
+  .pane-inner {
+    min-width: max-content;
+    width: 100%;
+  }
+  .block {
+    padding: 4px 10px 4px 0;
     border-bottom: 1px solid rgba(128,128,128,0.12);
+    white-space: pre;
+    overflow: visible;
   }
-  .region-common .cell {
-    background: transparent;
-    opacity: 0.85;
+  .block-common {
+    opacity: 0.88;
   }
-  .region-conflict {
+  .block-ours {
+    background: rgba(56, 139, 253, 0.13);
     border-top: 1px solid rgba(241, 76, 76, 0.45);
     border-bottom: 1px solid rgba(241, 76, 76, 0.45);
   }
-  .region-conflict.resolved {
-    border-top: 1px solid rgba(46, 160, 67, 0.45);
-    border-bottom: 1px solid rgba(46, 160, 67, 0.45);
-  }
-  .cell {
-    padding: 4px 8px;
-    overflow-x: auto;
-    white-space: pre;
-  }
-  .cell-ours {
-    background: rgba(56, 139, 253, 0.13);
-  }
-  .cell-theirs {
+  .block-theirs {
     background: rgba(163, 113, 247, 0.14);
+    border-top: 1px solid rgba(241, 76, 76, 0.45);
+    border-bottom: 1px solid rgba(241, 76, 76, 0.45);
   }
-  .cell-result {
+  .block-result {
+    padding: 4px 6px;
     background: rgba(241, 76, 76, 0.10);
-    border-left: 1px solid rgba(128,128,128,0.22);
-    border-right: 1px solid rgba(128,128,128,0.22);
-    padding: 4px;
+    border-top: 1px solid rgba(241, 76, 76, 0.45);
+    border-bottom: 1px solid rgba(241, 76, 76, 0.45);
     display: flex;
     flex-direction: column;
     gap: 4px;
   }
-  .region-conflict.resolved .cell-result {
+  .block-resolved {
+    border-top-color: rgba(46, 160, 67, 0.45) !important;
+    border-bottom-color: rgba(46, 160, 67, 0.45) !important;
+  }
+  .block-result.block-resolved {
     background: rgba(46, 160, 67, 0.10);
   }
-  .cell-gutter {
+  .gutter-block {
     display: flex;
     flex-direction: column;
     align-items: center;
     justify-content: flex-start;
     gap: 4px;
     padding: 6px 2px;
-    background: var(--vscode-editorGutter-background, rgba(128,128,128,0.06));
-    user-select: none;
+    border-bottom: 1px solid rgba(128,128,128,0.12);
+  }
+  .gutter-block.is-conflict {
+    border-top: 1px solid rgba(241, 76, 76, 0.45);
+    border-bottom: 1px solid rgba(241, 76, 76, 0.45);
+  }
+  .gutter-block.is-conflict.block-resolved {
+    border-top-color: rgba(46, 160, 67, 0.45);
+    border-bottom-color: rgba(46, 160, 67, 0.45);
   }
   .pick-btn {
     border: none;
@@ -351,13 +375,15 @@ export class MergePanel {
     justify-content: space-between;
     font-family: var(--vscode-font-family);
     font-size: 11px;
-    opacity: 0.85;
-    padding: 0 4px;
+    opacity: 0.9;
+    padding: 0 2px;
+    position: sticky;
+    left: 6px;
   }
   .reset-link {
     background: transparent;
     border: none;
-    color: #6cb6ff;
+    color: var(--vscode-textLink-foreground, #1a66d1);
     cursor: pointer;
     font-size: 11px;
     padding: 0;
@@ -365,7 +391,7 @@ export class MergePanel {
   .reset-link:hover { text-decoration: underline; }
   .result-editor {
     width: 100%;
-    min-height: 46px;
+    flex: 1;
     background: var(--vscode-editor-background);
     color: var(--vscode-editor-foreground, var(--vscode-foreground));
     border: 1px solid rgba(128,128,128,0.3);
@@ -374,20 +400,30 @@ export class MergePanel {
     font-family: inherit;
     font-size: inherit;
     line-height: 20px;
-    resize: vertical;
+    white-space: pre;
+    overflow: hidden;
+    resize: none;
     outline: none;
   }
   .result-editor:focus { border-color: #3574f0; }
-  .line-row { display: flex; }
+  .line-row { display: flex; height: 20px; line-height: 20px; }
   .ln {
-    width: 36px;
+    position: sticky;
+    left: 0;
+    width: 42px;
     text-align: right;
-    padding-right: 8px;
+    padding: 0 8px 0 4px;
     color: var(--vscode-editorLineNumber-foreground, #6e7681);
+    background: var(--vscode-editor-background);
     user-select: none;
     flex-shrink: 0;
+    z-index: 2;
   }
+  .block-ours .ln { background: color-mix(in srgb, var(--vscode-editor-background) 87%, #388bfd); }
+  .block-theirs .ln { background: color-mix(in srgb, var(--vscode-editor-background) 86%, #a371f7); }
+  .code-text { padding-left: 6px; white-space: pre; }
   .empty-hint {
+    padding-left: 48px;
     opacity: 0.45;
     font-style: italic;
     font-family: var(--vscode-font-family);
@@ -425,7 +461,13 @@ export class MergePanel {
     <div class="col-h" id="theirsHeader">传入 (Theirs)</div>
   </div>
 
-  <div class="body-scroll" id="bodyScroll"></div>
+  <div class="merge-body">
+    <div class="pane-scroll" id="oursPane"><div class="pane-inner" id="oursInner"></div></div>
+    <div class="gutter-scroll" id="gutterLPane"><div id="gutterLInner"></div></div>
+    <div class="pane-scroll mid-pane" id="resultPane"><div class="pane-inner" id="resultInner"></div></div>
+    <div class="gutter-scroll" id="gutterRPane"><div id="gutterRInner"></div></div>
+    <div class="pane-scroll" id="theirsPane"><div class="pane-inner" id="theirsInner"></div></div>
+  </div>
 </div>
 
 <script>
@@ -440,10 +482,44 @@ export class MergePanel {
   const statusBadge = document.getElementById('statusBadge');
   const oursHeader = document.getElementById('oursHeader');
   const theirsHeader = document.getElementById('theirsHeader');
-  const bodyScroll = document.getElementById('bodyScroll');
+  const oursPane = document.getElementById('oursPane');
+  const gutterLPane = document.getElementById('gutterLPane');
+  const resultPane = document.getElementById('resultPane');
+  const gutterRPane = document.getElementById('gutterRPane');
+  const theirsPane = document.getElementById('theirsPane');
+  const oursInner = document.getElementById('oursInner');
+  const gutterLInner = document.getElementById('gutterLInner');
+  const resultInner = document.getElementById('resultInner');
+  const gutterRInner = document.getElementById('gutterRInner');
+  const theirsInner = document.getElementById('theirsInner');
   const btnDeleteFile = document.getElementById('btnDeleteFile');
   const deleteBanner = document.getElementById('deleteBanner');
   const deleteBannerText = document.getElementById('deleteBannerText');
+
+  // Synchronized vertical & horizontal scrolling across all 3 code panes + 2 gutters
+  let syncingPane = null;
+  function syncFrom(source) {
+    if (syncingPane && syncingPane !== source) return;
+    syncingPane = source;
+    const top = source.scrollTop;
+    const left = source.scrollLeft;
+    if (source !== oursPane) { oursPane.scrollTop = top; oursPane.scrollLeft = left; }
+    if (source !== resultPane) { resultPane.scrollTop = top; resultPane.scrollLeft = left; }
+    if (source !== theirsPane) { theirsPane.scrollTop = top; theirsPane.scrollLeft = left; }
+    gutterLPane.scrollTop = top;
+    gutterRPane.scrollTop = top;
+    requestAnimationFrame(() => { syncingPane = null; });
+  }
+  oursPane.addEventListener('scroll', () => syncFrom(oursPane));
+  resultPane.addEventListener('scroll', () => syncFrom(resultPane));
+  theirsPane.addEventListener('scroll', () => syncFrom(theirsPane));
+  const wheelRelay = (e) => {
+    e.preventDefault();
+    resultPane.scrollTop += e.deltaY;
+    resultPane.scrollLeft += e.deltaX;
+  };
+  gutterLPane.addEventListener('wheel', wheelRelay, { passive: false });
+  gutterRPane.addEventListener('wheel', wheelRelay, { passive: false });
 
   btnDeleteFile.addEventListener('click', () => vscode.postMessage({ type: 'deleteFile' }));
   document.getElementById('btnBannerDelete').addEventListener('click', () => vscode.postMessage({ type: 'deleteFile' }));
@@ -533,7 +609,7 @@ export class MergePanel {
     const conflictIds = regions.filter(r => r.type === 'conflict').map(r => r.id);
     if (conflictIds.length === 0) return;
     conflictCursor = (conflictCursor + delta + conflictIds.length) % conflictIds.length;
-    const el = document.querySelector('[data-region-id="' + conflictIds[conflictCursor] + '"]');
+    const el = resultInner.querySelector('[data-region-id="' + conflictIds[conflictCursor] + '"]');
     if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' });
   }
 
@@ -553,40 +629,69 @@ export class MergePanel {
       return '<div class="empty-hint">(空)</div>';
     }
     return lines
-      .map((line, i) => '<div class="line-row"><span class="ln">' + (startLine + i + 1) + '</span><span>' + escapeHtml(line) + '</span></div>')
+      .map((line, i) => '<div class="line-row"><span class="ln">' + (startLine + i + 1) + '</span><span class="code-text">' + escapeHtml(line) + '</span></div>')
       .join('');
   }
 
   function render() {
+    const savedTop = resultPane.scrollTop;
+    const savedLeft = resultPane.scrollLeft;
     updateBadge();
-    bodyScroll.innerHTML = '';
+    oursInner.innerHTML = '';
+    gutterLInner.innerHTML = '';
+    resultInner.innerHTML = '';
+    gutterRInner.innerHTML = '';
+    theirsInner.innerHTML = '';
 
     for (const r of regions) {
-      const grid = document.createElement('div');
-      grid.setAttribute('data-region-id', String(r.id));
-
       if (r.type === 'common') {
-        grid.className = 'region-grid region-common';
-        grid.innerHTML =
-          '<div class="cell">' + renderCodeLines(r.oursLines, r.oursStart) + '</div>' +
-          '<div class="cell-gutter"></div>' +
-          '<div class="cell" style="border-left:1px solid rgba(128,128,128,0.16);border-right:1px solid rgba(128,128,128,0.16);">' + renderCodeLines(r.resultLines, r.oursStart) + '</div>' +
-          '<div class="cell-gutter"></div>' +
-          '<div class="cell">' + renderCodeLines(r.theirsLines, r.theirsStart) + '</div>';
-        bodyScroll.appendChild(grid);
+        const hPx = Math.max(1, r.oursLines.length) * 20 + 9;
+
+        const bO = document.createElement('div');
+        bO.className = 'block block-common';
+        bO.style.height = hPx + 'px';
+        bO.innerHTML = renderCodeLines(r.oursLines, r.oursStart);
+
+        const gL = document.createElement('div');
+        gL.className = 'gutter-block';
+        gL.style.height = hPx + 'px';
+
+        const bM = document.createElement('div');
+        bM.className = 'block block-common';
+        bM.style.height = hPx + 'px';
+        bM.innerHTML = renderCodeLines(r.resultLines, r.oursStart);
+
+        const gR = document.createElement('div');
+        gR.className = 'gutter-block';
+        gR.style.height = hPx + 'px';
+
+        const bT = document.createElement('div');
+        bT.className = 'block block-common';
+        bT.style.height = hPx + 'px';
+        bT.innerHTML = renderCodeLines(r.theirsLines, r.theirsStart);
+
+        oursInner.appendChild(bO);
+        gutterLInner.appendChild(gL);
+        resultInner.appendChild(bM);
+        gutterRInner.appendChild(gR);
+        theirsInner.appendChild(bT);
         continue;
       }
 
-      grid.className = 'region-grid region-conflict' + (r.resolved ? ' resolved' : '');
+      const maxLines = Math.max(r.oursLines.length, r.theirsLines.length, r.resultLines.length, 3);
+      const hPx = maxLines * 20 + 42;
+      const resolvedCls = r.resolved ? ' block-resolved' : '';
 
       // Left: Ours
-      const cellOurs = document.createElement('div');
-      cellOurs.className = 'cell cell-ours';
-      cellOurs.innerHTML = renderCodeLines(r.oursLines, r.oursStart);
+      const bO = document.createElement('div');
+      bO.className = 'block block-ours' + resolvedCls;
+      bO.style.height = hPx + 'px';
+      bO.innerHTML = renderCodeLines(r.oursLines, r.oursStart);
 
-      // Left Gutter: >> Accept Ours / x Ignore
-      const gutterL = document.createElement('div');
-      gutterL.className = 'cell-gutter';
+      // Left Gutter: >> / x
+      const gL = document.createElement('div');
+      gL.className = 'gutter-block is-conflict' + resolvedCls;
+      gL.style.height = hPx + 'px';
       const btnOurs = document.createElement('button');
       btnOurs.className = 'pick-btn pick-ours';
       btnOurs.textContent = '>>';
@@ -601,7 +706,6 @@ export class MergePanel {
         r.resolved = true;
         render();
       });
-
       const btnIgnoreL = document.createElement('button');
       btnIgnoreL.className = 'pick-btn pick-ignore';
       btnIgnoreL.textContent = '×';
@@ -613,19 +717,20 @@ export class MergePanel {
         r.resolved = true;
         render();
       });
-
-      gutterL.appendChild(btnOurs);
-      gutterL.appendChild(btnIgnoreL);
+      gL.appendChild(btnOurs);
+      gL.appendChild(btnIgnoreL);
 
       // Middle: Result (editable)
-      const cellResult = document.createElement('div');
-      cellResult.className = 'cell-result';
+      const bM = document.createElement('div');
+      bM.className = 'block-result' + resolvedCls;
+      bM.setAttribute('data-region-id', String(r.id));
+      bM.style.height = hPx + 'px';
 
       const resBar = document.createElement('div');
       resBar.className = 'result-bar';
       const label = document.createElement('span');
       if (!r.resolved) {
-        label.textContent = '⚠ 请点左侧 >> 或右侧 << 选择（也可直接编辑）';
+        label.textContent = '⚠ 点左侧 >> 或右侧 << 选择（也可直接编辑）';
         label.style.color = '#f48771';
       } else {
         const tags = [];
@@ -635,7 +740,6 @@ export class MergePanel {
         label.textContent = '✓ 已解决 (' + tags.join(' + ') + ')';
         label.style.color = '#73c991';
       }
-
       const resetBtn = document.createElement('button');
       resetBtn.className = 'reset-link';
       resetBtn.textContent = '重置';
@@ -646,27 +750,32 @@ export class MergePanel {
         r.usedTheirs = false;
         render();
       });
-
       resBar.appendChild(label);
       resBar.appendChild(resetBtn);
 
       const editor = document.createElement('textarea');
       editor.className = 'result-editor';
       editor.value = r.resultLines.join('\\n');
-      editor.rows = Math.max(3, Math.min(18, Math.max(r.resultLines.length, r.oursLines.length, r.theirsLines.length) + 1));
       editor.placeholder = '点击左侧 >> 或右侧 << 填入最终代码，或直接在此手动编辑...';
       editor.addEventListener('input', () => {
         r.resultLines = editor.value.length === 0 ? [] : editor.value.split('\\n');
         r.resolved = true;
+        const newMax = Math.max(r.oursLines.length, r.theirsLines.length, r.resultLines.length, 3);
+        const newH = newMax * 20 + 42 + 'px';
+        bO.style.height = newH;
+        gL.style.height = newH;
+        bM.style.height = newH;
+        gR.style.height = newH;
+        bT.style.height = newH;
         updateBadge();
       });
+      bM.appendChild(resBar);
+      bM.appendChild(editor);
 
-      cellResult.appendChild(resBar);
-      cellResult.appendChild(editor);
-
-      // Right Gutter: << Accept Theirs / x Ignore
-      const gutterR = document.createElement('div');
-      gutterR.className = 'cell-gutter';
+      // Right Gutter: << / x
+      const gR = document.createElement('div');
+      gR.className = 'gutter-block is-conflict' + resolvedCls;
+      gR.style.height = hPx + 'px';
       const btnTheirs = document.createElement('button');
       btnTheirs.className = 'pick-btn pick-theirs';
       btnTheirs.textContent = '<<';
@@ -681,7 +790,6 @@ export class MergePanel {
         r.resolved = true;
         render();
       });
-
       const btnIgnoreR = document.createElement('button');
       btnIgnoreR.className = 'pick-btn pick-ignore';
       btnIgnoreR.textContent = '×';
@@ -693,22 +801,25 @@ export class MergePanel {
         r.resolved = true;
         render();
       });
-
-      gutterR.appendChild(btnTheirs);
-      gutterR.appendChild(btnIgnoreR);
+      gR.appendChild(btnTheirs);
+      gR.appendChild(btnIgnoreR);
 
       // Right: Theirs
-      const cellTheirs = document.createElement('div');
-      cellTheirs.className = 'cell cell-theirs';
-      cellTheirs.innerHTML = renderCodeLines(r.theirsLines, r.theirsStart);
+      const bT = document.createElement('div');
+      bT.className = 'block block-theirs' + resolvedCls;
+      bT.style.height = hPx + 'px';
+      bT.innerHTML = renderCodeLines(r.theirsLines, r.theirsStart);
 
-      grid.appendChild(cellOurs);
-      grid.appendChild(gutterL);
-      grid.appendChild(cellResult);
-      grid.appendChild(gutterR);
-      grid.appendChild(cellTheirs);
-      bodyScroll.appendChild(grid);
+      oursInner.appendChild(bO);
+      gutterLInner.appendChild(gL);
+      resultInner.appendChild(bM);
+      gutterRInner.appendChild(gR);
+      theirsInner.appendChild(bT);
     }
+
+    resultPane.scrollTop = savedTop;
+    resultPane.scrollLeft = savedLeft;
+    syncFrom(resultPane);
   }
 
   function escapeHtml(s) {

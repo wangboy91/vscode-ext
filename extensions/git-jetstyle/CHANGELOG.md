@@ -2,6 +2,12 @@
 
 All notable changes to **Git-JetStyle** will be documented in this file.
 
+## [0.2.15] - 2026-12-03
+
+### Improved
+- **三方合并器（3-Way Merge）重构为三栏底部统一水平滚动条（与并排 Diff 保持一致）**：
+  - 彻底移除零散的分块内滚动条，改为左（本地）| 中（最终结果）| 右（传入）三栏底部各自一条完整水平滚动条，三栏左右/上下实时双向同步滚动，行号 `sticky` 固定在左侧可见。
+
 ## [0.2.14] - 2026-12-03
 
 ### Improved
