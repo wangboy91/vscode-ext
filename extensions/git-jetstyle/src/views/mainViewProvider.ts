@@ -569,10 +569,7 @@ export class MainViewProvider implements vscode.WebviewViewProvider {
                   async () => git!.smartCheckoutBranch(msg.branch, !!msg.isRemote)
                 );
                 if (res.hadConflict) {
-                  vscode.window.showWarningMessage(
-                    `已切到 '${msg.branch}'，但迁移本地更改时发生冲突，请在「提交」页签点击「三方合并」解决`
-                  );
-                  this.view?.webview.postMessage({ type: 'switchTab', tab: 'commit' });
+                  await this.handleConflictsIfAny(`智能签出 '${msg.branch}'`);
                 } else {
                   vscode.window.showInformationMessage(`已智能签出 '${msg.branch}' 并带入本地更改`);
                 }
@@ -593,8 +590,11 @@ export class MainViewProvider implements vscode.WebviewViewProvider {
               await git!.checkoutAndRebase(msg.branch, onto, !!msg.isRemote);
               vscode.window.showInformationMessage(`已签出 '${msg.branch}' 并变基到 '${onto}'`);
             } catch (e: unknown) {
-              const errMsg = e instanceof Error ? e.message : String(e);
-              vscode.window.showWarningMessage(`签出并变基出现冲突或异常: ${errMsg}`);
+              const handled = await this.handleConflictsIfAny(`签出并变基 '${msg.branch}'`);
+              if (!handled) {
+                const errMsg = e instanceof Error ? e.message : String(e);
+                vscode.window.showErrorMessage(`签出并变基失败: ${errMsg}`);
+              }
             }
             await this.refresh();
             this.callbacks.onAfterGitChange();
@@ -634,10 +634,11 @@ export class MainViewProvider implements vscode.WebviewViewProvider {
               await git!.mergeBranch(msg.branch);
               vscode.window.showInformationMessage(`已将 '${msg.branch}' 合并到 '${current}'`);
             } catch (e: unknown) {
-              const errMsg = e instanceof Error ? e.message : String(e);
-              vscode.window.showWarningMessage(
-                `合并出现冲突，请在「提交」页签点击「三方合并」解决: ${errMsg}`
-              );
+              const handled = await this.handleConflictsIfAny(`合并 '${msg.branch}'`);
+              if (!handled) {
+                const errMsg = e instanceof Error ? e.message : String(e);
+                vscode.window.showErrorMessage(`合并失败: ${errMsg}`);
+              }
             }
             await this.refresh();
             this.callbacks.onAfterGitChange();
@@ -649,8 +650,11 @@ export class MainViewProvider implements vscode.WebviewViewProvider {
               await git!.rebaseBranch(msg.branch);
               vscode.window.showInformationMessage(`已将 '${current}' 变基到 '${msg.branch}'`);
             } catch (e: unknown) {
-              const errMsg = e instanceof Error ? e.message : String(e);
-              vscode.window.showWarningMessage(`变基出现冲突或异常: ${errMsg}`);
+              const handled = await this.handleConflictsIfAny(`变基到 '${msg.branch}'`);
+              if (!handled) {
+                const errMsg = e instanceof Error ? e.message : String(e);
+                vscode.window.showErrorMessage(`变基失败: ${errMsg}`);
+              }
             }
             await this.refresh();
             this.callbacks.onAfterGitChange();
@@ -734,6 +738,45 @@ export class MainViewProvider implements vscode.WebviewViewProvider {
         this.view?.webview.postMessage({ type: 'busy', busy: false });
       }
     });
+  }
+
+  private async handleConflictsIfAny(actionLabel: string): Promise<boolean> {
+    const git = this.getGitService();
+    if (!git) {
+      return false;
+    }
+    const status = await git.getStatus();
+    const conflicts = status.filter((f) => f.status === 'conflicted');
+    if (conflicts.length === 0) {
+      return false;
+    }
+
+    // Auto-switch sidebar to Commit tab so the red Conflict box is immediately visible
+    this.view?.webview.postMessage({ type: 'switchTab', tab: 'commit' });
+
+    if (conflicts.length === 1) {
+      // Single conflict: directly pop open the 3-Way Merge editor (JetBrains UX)
+      this.callbacks.onOpenThreeWayMerge(conflicts[0].path);
+      vscode.window.showWarningMessage(`${actionLabel}产生 1 个冲突文件，已自动打开左中右三方合并器`);
+    } else {
+      const choice = await vscode.window.showWarningMessage(
+        `${actionLabel}产生 ${conflicts.length} 个冲突文件，已切换至「提交」页签`,
+        '立即打开三方合并',
+        '选择冲突文件...'
+      );
+      if (choice === '立即打开三方合并') {
+        this.callbacks.onOpenThreeWayMerge(conflicts[0].path);
+      } else if (choice === '选择冲突文件...') {
+        const picked = await vscode.window.showQuickPick(
+          conflicts.map((c) => c.path),
+          { placeHolder: '选择要进行三方合并的冲突文件' }
+        );
+        if (picked) {
+          this.callbacks.onOpenThreeWayMerge(picked);
+        }
+      }
+    }
+    return true;
   }
 
   async focusTab(tab: 'commit' | 'branches' | 'subrepos' | 'diff'): Promise<void> {

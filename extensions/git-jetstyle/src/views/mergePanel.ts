@@ -44,9 +44,9 @@ export class MergePanel {
             return;
           }
           await git.resolveConflictByDelete(this.filePath);
-          vscode.window.showInformationMessage(`已删除文件并解决冲突: ${this.filePath}`);
           this.onResolved();
           this.panel.dispose();
+          await this.promptNextConflictIfAny(git, `已删除文件并解决冲突: ${this.filePath}`);
         } else if (msg.type === 'saveResolved') {
           const content: string = msg.content ?? '';
           const unresolvedCount: number = msg.unresolvedCount ?? 0;
@@ -62,9 +62,9 @@ export class MergePanel {
             );
             if (choice === '删除文件 (git rm)') {
               await git.resolveConflictByDelete(this.filePath);
-              vscode.window.showInformationMessage(`已删除文件并解决冲突: ${this.filePath}`);
               this.onResolved();
               this.panel.dispose();
+              await this.promptNextConflictIfAny(git, `已删除文件并解决冲突: ${this.filePath}`);
               return;
             }
             if (choice !== '保存为空文件 (git add)') {
@@ -82,9 +82,9 @@ export class MergePanel {
           }
 
           await git.resolveConflictAndStage(this.filePath, content);
-          vscode.window.showInformationMessage(`已保存并解决冲突: ${this.filePath}`);
           this.onResolved();
           this.panel.dispose();
+          await this.promptNextConflictIfAny(git, `已保存并解决冲突: ${this.filePath}`);
         }
       } catch (err: unknown) {
         const message = err instanceof Error ? err.message : String(err);
@@ -108,6 +108,26 @@ export class MergePanel {
 
     const instance = new MergePanel(normalized, getGitService, onResolved);
     MergePanel.panels.set(normalized, instance);
+  }
+
+  private async promptNextConflictIfAny(git: GitService, doneMessage: string): Promise<void> {
+    try {
+      const status = await git.getStatus();
+      const remaining = status.filter((f) => f.status === 'conflicted');
+      if (remaining.length === 0) {
+        vscode.window.showInformationMessage(`${doneMessage}（所有冲突已全部解决！）`);
+        return;
+      }
+      const nextAction = await vscode.window.showInformationMessage(
+        `${doneMessage}，还剩 ${remaining.length} 个冲突文件`,
+        '继续解决下一个冲突'
+      );
+      if (nextAction === '继续解决下一个冲突') {
+        await MergePanel.open(remaining[0].path, this.getGitService, this.onResolved);
+      }
+    } catch {
+      vscode.window.showInformationMessage(doneMessage);
+    }
   }
 
   private async loadContent(): Promise<void> {
