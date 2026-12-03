@@ -2,6 +2,11 @@
 
 All notable changes to **Git-JetStyle** will be documented in this file.
 
+## [0.2.17] - 2026-12-03
+
+### Fixed
+- 修复点击「📜 查看提交历史 (Git Log)...」时因底部新面板容器未激活导致无反应的问题：现在优先唤起底部 `Git-JetStyle 历史` 容器；若底部面板未挂载或不可见，自动无缝在主编辑区打开三栏提交历史视图，保证每次点击 100% 立即响应。
+
 ## [0.2.16] - 2026-12-03
 
 ### Added

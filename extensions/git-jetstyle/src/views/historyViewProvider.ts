@@ -28,7 +28,22 @@ export class HistoryViewProvider implements vscode.WebviewViewProvider {
   }
 
   async openInBottomPanel(): Promise<void> {
-    await vscode.commands.executeCommand('gitJetStyle.historyView.focus');
+    try {
+      await vscode.commands.executeCommand('workbench.view.extension.git-jetstyle-history');
+      await vscode.commands.executeCommand('gitJetStyle.historyView.focus');
+    } catch {
+      // ignore and fall back to editor tab below
+    }
+
+    if (!this.view) {
+      await new Promise((resolve) => setTimeout(resolve, 250));
+    }
+
+    if (!this.view || !this.view.visible) {
+      this.openInEditorTab();
+      return;
+    }
+
     await this.refresh();
   }
 
