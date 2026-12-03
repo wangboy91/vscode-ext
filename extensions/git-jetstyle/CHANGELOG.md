@@ -2,6 +2,11 @@
 
 All notable changes to **Git-JetStyle** will be documented in this file.
 
+## [0.2.20] - 2026-12-03
+
+### Fixed
+- 修复多仓 Subtree 合并协作者提交后状态仍显示「协作者有新提交，需拉取」的 Bug：在状态判定前增加直接 Git 祖先校验（`git merge-base --is-ancestor <remoteCommit> HEAD`），只要远端提交已合入当前分支历史即精准识别为「本地有新改动，待推送」。
+
 ## [0.2.19] - 2026-12-03
 
 ### Improved
