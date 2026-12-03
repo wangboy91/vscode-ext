@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.7
+
+- Added full `droid.ask_user` (`AskUser`) interactive question card support with single/multi-select options, descriptions, custom text input, and exact `{ cancelled, answers }` JSON-RPC responses (fixes `Error: AskUser cancelled`).
+- Added live streaming thinking/reasoning block (`思考过程`) and live-expanded tool execution groups while Droid is working, both automatically collapsing once the step/turn completes.
+
 ## 0.1.6
 
 - Fixed stuck spinning tool items (e.g. `正在运行: Script`) when an upstream model connection error or timeout interrupts a turn; running tool items are now cleanly finalized on error or idle.

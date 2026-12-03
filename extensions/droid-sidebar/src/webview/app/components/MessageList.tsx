@@ -1,23 +1,83 @@
-import React, { useEffect, useMemo, useRef } from 'react';
-import { Minimize2, Info, AlertTriangle, Loader2, Sparkles } from 'lucide-react';
-import { PermissionRequestItem, TimelineItem } from '../../../protocol/types';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Minimize2,
+  Info,
+  AlertTriangle,
+  Loader2,
+  Sparkles,
+  Brain,
+  ChevronDown,
+  ChevronRight,
+} from 'lucide-react';
+import {
+  AskUserAnswer,
+  AskUserRequestItem,
+  PermissionRequestItem,
+  TimelineItem,
+} from '../../../protocol/types';
 import { MarkdownContent } from './MarkdownContent';
 import { ToolActivityGroup } from './ToolActivityGroup';
 import { PermissionCard } from './PermissionCard';
+import { AskUserCard } from './AskUserCard';
 
 interface Props {
   items: TimelineItem[];
   workingState: string;
   pendingPermissions: PermissionRequestItem[];
+  pendingAskUsers: AskUserRequestItem[];
   onOpenFile: (filePath: string, line?: number) => void;
   onOpenDiff: (filePath: string) => void;
   onRespondPermission: (rpcId: string, selectedOption: string) => void;
+  onRespondAskUser: (rpcId: string, cancelled: boolean, answers: AskUserAnswer[]) => void;
   onQuickPrompt: (prompt: string) => void;
 }
 
 type RenderBlock =
   | { type: 'single'; item: Exclude<TimelineItem, { kind: 'tool' }> }
   | { type: 'tools'; key: string; tools: Array<Extract<TimelineItem, { kind: 'tool' }>> };
+
+const ThinkingBlock: React.FC<{ thinking: string; isStreaming?: boolean }> = ({
+  thinking,
+  isStreaming,
+}) => {
+  const [expanded, setExpanded] = useState(Boolean(isStreaming));
+  const userToggledRef = useRef(false);
+  const prevStreamingRef = useRef(Boolean(isStreaming));
+
+  useEffect(() => {
+    const active = Boolean(isStreaming);
+    if (active && !prevStreamingRef.current && !userToggledRef.current) {
+      setExpanded(true);
+    } else if (!active && prevStreamingRef.current && !userToggledRef.current) {
+      setExpanded(false);
+    }
+    prevStreamingRef.current = active;
+  }, [isStreaming]);
+
+  const handleToggle = () => {
+    userToggledRef.current = true;
+    setExpanded((v) => !v);
+  };
+
+  return (
+    <div className={`thinking-block ${isStreaming ? 'is-streaming' : ''}`}>
+      <button type="button" className="thinking-header" onClick={handleToggle}>
+        {isStreaming ? (
+          <Loader2 size={12} className="spin" />
+        ) : (
+          <Brain size={12} />
+        )}
+        <span className="thinking-title">
+          {isStreaming ? '正在思考...' : '思考过程'}
+        </span>
+        <span className="thinking-chevron">
+          {expanded ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
+        </span>
+      </button>
+      {expanded && <div className="thinking-body">{thinking}</div>}
+    </div>
+  );
+};
 
 function getWorkingLabel(state: string): string | null {
   switch (state) {
@@ -26,7 +86,7 @@ function getWorkingLabel(state: string): string | null {
     case 'executing_tool':
       return '正在执行工具...';
     case 'waiting_for_tool_confirmation':
-      return '等待你的权限批准...';
+      return '等待你的确认或回答...';
     case 'streaming_assistant_message':
       return '正在生成回复...';
     case 'compacting':
@@ -43,9 +103,11 @@ export const MessageList: React.FC<Props> = ({
   items,
   workingState,
   pendingPermissions,
+  pendingAskUsers,
   onOpenFile,
   onOpenDiff,
   onRespondPermission,
+  onRespondAskUser,
   onQuickPrompt,
 }) => {
   const bottomRef = useRef<HTMLDivElement>(null);
@@ -84,11 +146,11 @@ export const MessageList: React.FC<Props> = ({
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
-  }, [blocks.length, workingState, pendingPermissions.length]);
+  }, [blocks.length, workingState, pendingPermissions.length, pendingAskUsers.length]);
 
   const workingLabel = getWorkingLabel(workingState);
 
-  if (blocks.length === 0 && pendingPermissions.length === 0) {
+  if (blocks.length === 0 && pendingPermissions.length === 0 && pendingAskUsers.length === 0) {
     return (
       <div className="welcome-empty">
         <div className="welcome-badge">
@@ -163,11 +225,19 @@ export const MessageList: React.FC<Props> = ({
         if (item.kind === 'assistant') {
           return (
             <div key={item.id} className="msg-assistant-row">
-              <MarkdownContent
-                text={item.text}
-                isStreaming={item.isStreaming}
-                onOpenFile={onOpenFile}
-              />
+              {item.thinking && (
+                <ThinkingBlock
+                  thinking={item.thinking}
+                  isStreaming={item.isThinkingStreaming}
+                />
+              )}
+              {(item.text || item.isStreaming) && (
+                <MarkdownContent
+                  text={item.text}
+                  isStreaming={item.isStreaming && !item.isThinkingStreaming}
+                  onOpenFile={onOpenFile}
+                />
+              )}
             </div>
           );
         }
@@ -195,6 +265,14 @@ export const MessageList: React.FC<Props> = ({
           key={req.rpcId}
           request={req}
           onRespond={onRespondPermission}
+        />
+      ))}
+
+      {pendingAskUsers.map((req) => (
+        <AskUserCard
+          key={req.rpcId}
+          request={req}
+          onRespond={onRespondAskUser}
         />
       ))}
 

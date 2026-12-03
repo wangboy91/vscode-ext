@@ -68,6 +68,7 @@ export type TimelineItem =
       id: string;
       text: string;
       thinking?: string;
+      isThinkingStreaming?: boolean;
       isStreaming?: boolean;
       createdAt: number;
       modelId?: string;
@@ -106,6 +107,28 @@ export interface PermissionRequestItem {
   rawParams: Record<string, unknown>;
 }
 
+export interface AskUserQuestion {
+  index: number;
+  topic: string;
+  question: string;
+  options: string[];
+  optionDescriptions?: string[];
+  multiSelect?: boolean;
+}
+
+export interface AskUserRequestItem {
+  rpcId: string;
+  toolCallId?: string;
+  questions: AskUserQuestion[];
+}
+
+export interface AskUserAnswer {
+  index: number;
+  topic: string;
+  question: string;
+  answer: string;
+}
+
 export interface SessionSummary {
   id: string;
   title: string;
@@ -140,6 +163,7 @@ export interface WebviewStateSnapshot {
   queuedMessages: Array<{ id?: string; text: string }>;
   items: TimelineItem[];
   pendingPermissions: PermissionRequestItem[];
+  pendingAskUsers: AskUserRequestItem[];
   sessions: SessionSummary[];
   activeEditor?: ActiveEditorInfo;
 }
@@ -159,6 +183,7 @@ export type WebviewToExtensionMessage =
   | { type: 'deleteSession'; sessionId: string }
   | { type: 'updateSettings'; patch: { modelId?: string; reasoningEffort?: string; autonomyLevel?: string } }
   | { type: 'respondPermission'; rpcId: string; selectedOption: string }
+  | { type: 'respondAskUser'; rpcId: string; cancelled: boolean; answers: AskUserAnswer[] }
   | { type: 'openFile'; filePath: string; line?: number }
   | { type: 'openDiff'; filePath: string }
   | { type: 'pickFiles' }

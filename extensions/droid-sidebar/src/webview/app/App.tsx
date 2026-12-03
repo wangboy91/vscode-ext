@@ -22,6 +22,7 @@ const INITIAL_STATE: WebviewStateSnapshot = {
   queuedMessages: [],
   items: [],
   pendingPermissions: [],
+  pendingAskUsers: [],
   sessions: [],
 };
 
@@ -172,6 +173,7 @@ export const App: React.FC = () => {
             items={state.items}
             workingState={state.workingState}
             pendingPermissions={state.pendingPermissions}
+            pendingAskUsers={state.pendingAskUsers || []}
             onOpenFile={(filePath, line) =>
               vscode.postMessage({ type: 'openFile', filePath, line })
             }
@@ -180,6 +182,9 @@ export const App: React.FC = () => {
             }
             onRespondPermission={(rpcId, selectedOption) =>
               vscode.postMessage({ type: 'respondPermission', rpcId, selectedOption })
+            }
+            onRespondAskUser={(rpcId, cancelled, answers) =>
+              vscode.postMessage({ type: 'respondAskUser', rpcId, cancelled, answers })
             }
             onQuickPrompt={handleSend}
           />

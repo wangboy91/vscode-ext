@@ -5,6 +5,8 @@ import * as vscode from 'vscode';
 import { DroidClient } from '../protocol/droidClient';
 import {
   ActiveEditorInfo,
+  AskUserQuestion,
+  AskUserRequestItem,
   AttachedContext,
   DroidMcpSummary,
   DroidModelInfo,
@@ -52,6 +54,22 @@ function extractTextFromContent(content: unknown): string {
       .join('\n');
   }
   return '';
+}
+
+function extractThinkingFromContent(content: unknown): string {
+  if (!Array.isArray(content)) return '';
+  return content
+    .map((block) => {
+      if (block && typeof block === 'object') {
+        const b = block as Record<string, unknown>;
+        if (b.type === 'thinking' && typeof b.thinking === 'string') {
+          return b.thinking;
+        }
+      }
+      return '';
+    })
+    .filter(Boolean)
+    .join('\n\n');
 }
 
 function extractImagesFromContent(content: unknown): ImageAttachment[] {
@@ -140,6 +158,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
   private queuedMessages: Array<{ id?: string; text: string }> = [];
   private items: TimelineItem[] = [];
   private pendingPermissions: PermissionRequestItem[] = [];
+  private pendingAskUsers: AskUserRequestItem[] = [];
   private activeEditor?: ActiveEditorInfo;
 
   private pushTimer: NodeJS.Timeout | null = null;
@@ -225,6 +244,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
   public async newSession(): Promise<void> {
     this.items = [];
     this.pendingPermissions = [];
+    this.pendingAskUsers = [];
     this.queuedMessages = [];
     this.tokenUsage = undefined;
     this.sessionTitle = '新会话';
@@ -273,6 +293,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
     this.errorMessage = undefined;
     this.workingState = 'idle';
     this.pendingPermissions = [];
+    this.pendingAskUsers = [];
     this.pushStateNow();
 
     this.client?.stop();
@@ -417,6 +438,19 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
           const [req] = this.pendingPermissions.splice(idx, 1);
           this.client?.sendResponse(req.rpcId, {
             selectedOption: msg.selectedOption,
+          });
+          this.pushStateNow();
+        }
+        break;
+      }
+
+      case 'respondAskUser': {
+        const idx = this.pendingAskUsers.findIndex((a) => a.rpcId === msg.rpcId);
+        if (idx >= 0) {
+          const [req] = this.pendingAskUsers.splice(idx, 1);
+          this.client?.sendResponse(req.rpcId, {
+            cancelled: msg.cancelled,
+            answers: msg.cancelled ? [] : msg.answers,
           });
           this.pushStateNow();
         }
@@ -593,6 +627,47 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
         break;
       }
 
+      case 'thinking_text_delta':
+      case 'assistant_thinking_delta': {
+        const messageId = String(n.messageId || `stream-${Date.now()}`);
+        const delta = String(n.textDelta || n.thinkingDelta || n.delta || '');
+        if (!delta) break;
+
+        const existing = this.items.find(
+          (item): item is Extract<TimelineItem, { kind: 'assistant' }> =>
+            item.kind === 'assistant' && item.id === messageId
+        );
+        if (existing) {
+          existing.thinking = (existing.thinking || '') + delta;
+          existing.isThinkingStreaming = true;
+        } else {
+          this.items.push({
+            kind: 'assistant',
+            id: messageId,
+            text: '',
+            thinking: delta,
+            isThinkingStreaming: true,
+            isStreaming: true,
+            createdAt: Date.now(),
+            modelId: this.settings.modelId,
+          });
+        }
+        break;
+      }
+
+      case 'thinking_text_complete':
+      case 'assistant_thinking_complete': {
+        const messageId = String(n.messageId || '');
+        const existing = this.items.find(
+          (item): item is Extract<TimelineItem, { kind: 'assistant' }> =>
+            item.kind === 'assistant' && item.id === messageId
+        );
+        if (existing) {
+          existing.isThinkingStreaming = false;
+        }
+        break;
+      }
+
       case 'assistant_text_delta': {
         const messageId = String(n.messageId || `stream-${Date.now()}`);
         const delta = String(n.textDelta || '');
@@ -663,20 +738,25 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
         } else if (role === 'assistant') {
           const blocks = Array.isArray(msg.content) ? msg.content : [];
           const text = extractTextFromContent(blocks);
-          if (text) {
+          const thinking = extractThinkingFromContent(blocks);
+          if (text || thinking) {
             const existing = this.items.find(
               (item): item is Extract<TimelineItem, { kind: 'assistant' }> =>
                 item.kind === 'assistant' && item.id === id
             );
             if (existing) {
-              existing.text = text;
+              if (text) existing.text = text;
+              if (thinking) existing.thinking = thinking;
               existing.isStreaming = false;
+              existing.isThinkingStreaming = false;
             } else {
               this.items.push({
                 kind: 'assistant',
                 id,
                 text,
+                ...(thinking ? { thinking } : {}),
                 isStreaming: false,
+                isThinkingStreaming: false,
                 createdAt,
                 modelId: typeof msg.modelId === 'string' ? msg.modelId : this.settings.modelId,
               });
@@ -808,6 +888,42 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
     method: string;
     params: Record<string, unknown>;
   }): void {
+    // Handle AskUser interactive questions
+    if (req.method === 'droid.ask_user') {
+      const rawQuestions = Array.isArray(req.params.questions)
+        ? (req.params.questions as Array<Record<string, unknown>>)
+        : [];
+      const questions: AskUserQuestion[] = rawQuestions.map((q, idx) => {
+        const rawOpts = Array.isArray(q.options) ? q.options : [];
+        const options = rawOpts.map((o) =>
+          typeof o === 'string' ? o : String((o as Record<string, unknown>)?.label || '')
+        );
+        const optionDescriptions = Array.isArray(q.optionDescriptions)
+          ? (q.optionDescriptions as string[])
+          : rawOpts.map((o) =>
+              typeof o === 'object' && o !== null && typeof (o as Record<string, unknown>).description === 'string'
+                ? String((o as Record<string, unknown>).description)
+                : ''
+            );
+        return {
+          index: typeof q.index === 'number' ? q.index : idx + 1,
+          topic: String(q.topic || q.header || `问题 ${idx + 1}`),
+          question: String(q.question || ''),
+          options,
+          optionDescriptions,
+          multiSelect: Boolean(q.multiSelect),
+        };
+      });
+
+      this.pendingAskUsers.push({
+        rpcId: req.id,
+        toolCallId: typeof req.params.toolCallId === 'string' ? req.params.toolCallId : undefined,
+        questions,
+      });
+      this.pushStateNow();
+      return;
+    }
+
     // Extract human-readable tool name, title, and command/details from params.toolUses
     const toolUses = Array.isArray(req.params.toolUses)
       ? (req.params.toolUses as Array<Record<string, unknown>>)
@@ -966,8 +1082,9 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
 
   private finalizeStreamingMessages(): void {
     for (const item of this.items) {
-      if (item.kind === 'assistant' && item.isStreaming) {
-        item.isStreaming = false;
+      if (item.kind === 'assistant') {
+        if (item.isStreaming) item.isStreaming = false;
+        if (item.isThinkingStreaming) item.isThinkingStreaming = false;
       }
     }
   }
@@ -1149,6 +1266,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
       queuedMessages: this.queuedMessages,
       items: this.items,
       pendingPermissions: this.pendingPermissions,
+      pendingAskUsers: this.pendingAskUsers,
       sessions: this.getMergedSessions(cwd),
       activeEditor: this.activeEditor,
     };

@@ -288,12 +288,22 @@ export function loadLocalDroidSessionTimeline(sessionId: string): {
     } else if (role === 'assistant') {
       const blocks = Array.isArray(content) ? content : [];
       const text = extractText(blocks);
-      if (text) {
+      const thinking = blocks
+        .map((b) =>
+          b && typeof b === 'object' && (b as Record<string, unknown>).type === 'thinking'
+            ? String((b as Record<string, unknown>).thinking || '')
+            : ''
+        )
+        .filter(Boolean)
+        .join('\n\n');
+      if (text || thinking) {
         items.push({
           kind: 'assistant',
           id,
           text,
+          ...(thinking ? { thinking } : {}),
           isStreaming: false,
+          isThinkingStreaming: false,
           createdAt,
           modelId: typeof msg.modelId === 'string' ? msg.modelId : undefined,
         });

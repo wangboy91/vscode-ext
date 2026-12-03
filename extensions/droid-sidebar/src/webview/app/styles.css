@@ -1111,3 +1111,153 @@ body,
   border: 1px solid var(--droid-border);
   display: block;
 }
+
+/* Collapsible Thinking Block */
+.thinking-block {
+  margin-bottom: 8px;
+  border-left: 2px solid var(--droid-border);
+  padding-left: 10px;
+}
+
+.thinking-header {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 6px 2px 0;
+  border: none;
+  background: transparent;
+  color: var(--droid-muted);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.thinking-header:hover {
+  color: var(--vscode-foreground);
+}
+
+.thinking-body {
+  margin-top: 4px;
+  font-size: 12px;
+  line-height: 1.55;
+  color: var(--droid-muted);
+  white-space: pre-wrap;
+  word-break: break-word;
+  max-height: 260px;
+  overflow-y: auto;
+}
+
+/* AskUser Interactive Card */
+.askuser-card {
+  border: 1px solid var(--droid-accent);
+  background: var(--droid-surface);
+  border-radius: var(--droid-radius);
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.askuser-header {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 600;
+  font-size: 12.5px;
+}
+
+.askuser-icon {
+  color: var(--droid-accent);
+  flex-shrink: 0;
+}
+
+.askuser-questions {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.askuser-question-block {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.askuser-question-title {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  font-size: 12.5px;
+  font-weight: 500;
+  line-height: 1.45;
+}
+
+.askuser-topic {
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: var(--droid-bubble-bg);
+  color: var(--droid-muted);
+  font-size: 11px;
+  flex-shrink: 0;
+}
+
+.askuser-options {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.askuser-option-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  width: 100%;
+  padding: 7px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--droid-border);
+  background: var(--droid-surface-subtle);
+  color: var(--vscode-foreground);
+  text-align: left;
+  cursor: pointer;
+}
+
+.askuser-option-btn:hover {
+  background: var(--droid-hover);
+}
+
+.askuser-option-btn.is-selected {
+  border-color: var(--droid-accent);
+  background: rgba(14, 99, 156, 0.12);
+}
+
+.askuser-option-label {
+  font-size: 12.5px;
+  font-weight: 500;
+}
+
+.askuser-option-desc {
+  font-size: 11.5px;
+  color: var(--droid-muted);
+  line-height: 1.4;
+}
+
+.askuser-custom-input {
+  width: 100%;
+  padding: 6px 9px;
+  border-radius: 6px;
+  border: 1px solid var(--droid-border);
+  background: var(--vscode-input-background);
+  color: var(--vscode-input-foreground, var(--vscode-foreground));
+  font-family: inherit;
+  font-size: 12px;
+  outline: none;
+}
+
+.askuser-custom-input:focus {
+  border-color: var(--vscode-focusBorder, var(--droid-accent));
+}
+
+.askuser-actions {
+  display: flex;
+  gap: 6px;
+}

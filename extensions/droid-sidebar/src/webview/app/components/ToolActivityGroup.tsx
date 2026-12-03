@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   ChevronDown,
   ChevronRight,
@@ -96,12 +96,29 @@ function summarizeGroup(tools: ToolItem[]): string {
 }
 
 export const ToolActivityGroup: React.FC<Props> = ({ tools, onOpenFile, onOpenDiff }) => {
-  const [expanded, setExpanded] = useState(false);
-  const [expandedItems, setExpandedItems] = useState<Record<string, boolean>>({});
-
   const hasRunning = tools.some((t) => t.status === 'running');
   const hasError = tools.some((t) => t.status === 'error');
+  const [expanded, setExpanded] = useState(hasRunning);
+  const userToggledRef = useRef(false);
+  const prevRunningRef = useRef(hasRunning);
+  const [expandedItems, setExpandedItems] = useState<Record<string, boolean>>({});
+
+  useEffect(() => {
+    // Auto-expand while tools are actively running; auto-collapse once finished
+    if (hasRunning && !prevRunningRef.current && !userToggledRef.current) {
+      setExpanded(true);
+    } else if (!hasRunning && prevRunningRef.current && !userToggledRef.current) {
+      setExpanded(false);
+    }
+    prevRunningRef.current = hasRunning;
+  }, [hasRunning]);
+
   const headline = summarizeGroup(tools);
+
+  const handleToggleGroup = () => {
+    userToggledRef.current = true;
+    setExpanded((v) => !v);
+  };
 
   const toggleItem = (id: string) => {
     setExpandedItems((prev) => ({ ...prev, [id]: !prev[id] }));
@@ -112,7 +129,7 @@ export const ToolActivityGroup: React.FC<Props> = ({ tools, onOpenFile, onOpenDi
       <button
         type="button"
         className="tool-group-header"
-        onClick={() => setExpanded((v) => !v)}
+        onClick={handleToggleGroup}
       >
         <span className="tool-group-icon">
           {hasRunning ? (
