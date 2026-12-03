@@ -2,6 +2,15 @@
 
 All notable changes to **Git-JetStyle** will be documented in this file.
 
+## [0.2.6] - 2026-12-03
+
+### Added
+- 新增 **多仓协同（Subtree / Monorepo 多远程子仓）自动识别与双向同步**：
+  - 零配置自动识别非 `origin` 远程仓库与本地同名子目录的映射（支持通过 `gitJetStyle.subrepoMappings` 手动覆盖）。
+  - 仅在检测到多仓映射时自动显示左侧 **`多仓 (N)`** 页签（普通单仓项目零干扰）。
+  - 实时检测每个子仓在当前分支的一致性状态：**已一致 / 本地待推送 / 协作者有更新 / 双向有差异 / 远端无此分支**，并预览远端最新提交信息。
+  - 支持单个子仓 **「⬇ 拉取合并」**（冲突时自动引导至三方合并器）与 **「⬆ 推送子仓」**（默认采用防覆盖校验的 `commit-tree` 极速同步，也可在设置 `gitJetStyle.subrepoPushMode` 中切换为标准 `git subtree push`），以及 **「⬆ 同步全部待推子仓」**。
+
 ## [0.2.5] - 2026-12-03
 
 ### Fixed

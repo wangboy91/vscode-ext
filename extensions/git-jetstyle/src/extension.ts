@@ -1,6 +1,7 @@
 import * as path from 'path';
 import * as vscode from 'vscode';
 import { DiffFileEntry, GitService } from './git/gitService';
+import { SubrepoService } from './git/subrepoService';
 import { ComparePanel } from './views/comparePanel';
 import { DiffPanel } from './views/diffPanel';
 import { MainViewProvider } from './views/mainViewProvider';
@@ -14,6 +15,15 @@ export function activate(context: vscode.ExtensionContext): void {
     }
     const gitPath = vscode.workspace.getConfiguration('gitJetStyle').get<string>('gitPath', 'git');
     return new GitService(folder.uri.fsPath, gitPath);
+  };
+
+  const getSubrepoService = (): SubrepoService | undefined => {
+    const folder = vscode.workspace.workspaceFolders?.[0];
+    if (!folder) {
+      return undefined;
+    }
+    const gitPath = vscode.workspace.getConfiguration('gitJetStyle').get<string>('gitPath', 'git');
+    return new SubrepoService(folder.uri.fsPath, gitPath);
   };
 
   // Status bar item (JetBrains-style branch trigger)
@@ -116,7 +126,7 @@ export function activate(context: vscode.ExtensionContext): void {
     });
   };
 
-  mainProvider = new MainViewProvider(context, getGitService, {
+  mainProvider = new MainViewProvider(context, getGitService, getSubrepoService, {
     onOpenFileDiff: (filePath) => {
       void openDiffWithRef('HEAD', filePath);
     },

@@ -2,7 +2,7 @@
   "name": "git-jetstyle",
   "displayName": "Git-JetStyle",
   "description": "Clean, JetBrains-style Git workflow for VS Code: branch tree popup, checkbox commit panel, cross-branch diff with << apply, and 3-way merge editor.",
-  "version": "0.2.5",
+  "version": "0.2.6",
   "publisher": "wangboy91",
   "license": "MIT",
   "homepage": "https://github.com/wangboy91/vscode-ext/tree/main/extensions/git-jetstyle#readme",
@@ -129,6 +129,27 @@
           "type": "boolean",
           "default": true,
           "description": "在左侧活动栏 Git-JetStyle 图标上显示未提交更改数量角标。"
+        },
+        "gitJetStyle.subrepoPushMode": {
+          "type": "string",
+          "enum": [
+            "commit-tree",
+            "subtree"
+          ],
+          "enumDescriptions": [
+            "极速快照同步（commit-tree，先校验远端无独立提交再推，推荐）",
+            "标准 git subtree push"
+          ],
+          "default": "commit-tree",
+          "description": "多仓协同推送子目录到对应远程子仓时采用的同步算法。"
+        },
+        "gitJetStyle.subrepoMappings": {
+          "type": "object",
+          "default": {},
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "可选：手动覆盖远程名到子目录的映射（例如 {\"vigoai-director\": \"StoryDirector\"}）。未配置时自动根据远程 URL 仓库名与工作区同名目录识别。"
         }
       }
     }
