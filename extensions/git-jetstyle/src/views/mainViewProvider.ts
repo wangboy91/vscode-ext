@@ -1,6 +1,6 @@
 import * as path from 'path';
 import * as vscode from 'vscode';
-import { GitService } from '../git/gitService';
+import { DiffFileEntry, GitService } from '../git/gitService';
 import { DiscoveredRepo } from '../git/repoDiscovery';
 import { SubrepoService, SubrepoStatus } from '../git/subrepoService';
 
@@ -15,6 +15,7 @@ export interface IndependentRepoSummary extends DiscoveredRepo {
 
 export interface MainViewCallbacks {
   onOpenFileDiff: (filePath: string) => void;
+  onSelectDiffSessionFile: (index: number) => void;
   onOpenThreeWayMerge: (filePath: string) => void;
   onCompareWithCurrent: (branchName: string) => void;
   onCompareWithWorkingTree: (branchName: string) => void;
@@ -27,7 +28,8 @@ const VIEW_MODE_KEY = 'gitJetStyle.commitFileViewMode';
 export class MainViewProvider implements vscode.WebviewViewProvider {
   public static readonly viewType = 'gitJetStyle.mainView';
   private view?: vscode.WebviewView;
-  private pendingTab?: 'commit' | 'branches';
+  private pendingTab?: 'commit' | 'branches' | 'subrepos' | 'diff';
+  private diffSession: { currentLabel: string; targetRef: string; files: DiffFileEntry[]; activeIndex: number } | null = null;
 
   constructor(
     private readonly context: vscode.ExtensionContext,
@@ -61,6 +63,18 @@ export class MainViewProvider implements vscode.WebviewViewProvider {
             break;
           case 'setFileViewMode':
             await this.context.globalState.update(VIEW_MODE_KEY, msg.mode === 'list' ? 'list' : 'tree');
+            break;
+          case 'selectDiffSessionFile':
+            if (typeof msg.index === 'number') {
+              if (this.diffSession) {
+                this.diffSession.activeIndex = msg.index;
+              }
+              this.callbacks.onSelectDiffSessionFile(msg.index);
+            }
+            break;
+          case 'closeDiffSession':
+            this.diffSession = null;
+            this.view?.webview.postMessage({ type: 'diffSession', session: null });
             break;
 
           // ===== Multi-Independent-Repo actions =====
@@ -538,8 +552,11 @@ export class MainViewProvider implements vscode.WebviewViewProvider {
               }
 
               const choice = await vscode.window.showWarningMessage(
-                `切到 '${msg.branch}' 时本地未提交更改会被覆盖，是否使用「智能签出」将当前更改迁移到目标分支？`,
-                { modal: true },
+                `切到 '${msg.branch}' 时以下本地未提交更改将被覆盖：`,
+                {
+                  modal: true,
+                  detail: `${errMsg}\n\n• 智能签出：自动暂存当前更改，切到目标分支后迁入（有冲突时用三方合并解决）\n• 强制签出：丢弃这些冲突的本地更改直接切换`
+                },
                 '智能签出 (携带更改)',
                 '强制签出 (丢弃冲突更改)'
               );
@@ -719,13 +736,26 @@ export class MainViewProvider implements vscode.WebviewViewProvider {
     });
   }
 
-  async focusTab(tab: 'commit' | 'branches'): Promise<void> {
+  async focusTab(tab: 'commit' | 'branches' | 'subrepos' | 'diff'): Promise<void> {
     this.pendingTab = tab;
     await vscode.commands.executeCommand('gitJetStyle.mainView.focus');
     if (this.view) {
       this.view.webview.postMessage({ type: 'switchTab', tab, focusSearch: tab === 'branches' });
       this.pendingTab = undefined;
     }
+  }
+
+  setDiffSession(currentLabel: string, targetRef: string, files: DiffFileEntry[], activeIndex: number, autoFocus = true): void {
+    this.diffSession = { currentLabel, targetRef, files, activeIndex };
+    this.view?.webview.postMessage({ type: 'diffSession', session: this.diffSession, autoFocus });
+  }
+
+  updateActiveDiffIndex(activeIndex: number): void {
+    if (!this.diffSession) {
+      return;
+    }
+    this.diffSession.activeIndex = activeIndex;
+    this.view?.webview.postMessage({ type: 'diffActiveIndex', activeIndex });
   }
 
   private getFavorites(): string[] {
@@ -1462,6 +1492,10 @@ export class MainViewProvider implements vscode.WebviewViewProvider {
         <span>多仓</span>
         <span class="tab-badge" id="subrepoCountBadge" style="display:none;">0</span>
       </button>
+      <button class="tab-btn" id="tabDiff" style="display:none;">
+        <span>差异</span>
+        <span class="tab-badge" id="diffCountBadge">0</span>
+      </button>
     </div>
   </div>
 
@@ -1545,6 +1579,23 @@ export class MainViewProvider implements vscode.WebviewViewProvider {
       </div>
     </div>
   </div>
+
+  <!-- Pane 4: Branch Diff File Tree (synced with DiffPanel) -->
+  <div class="pane" id="paneDiff">
+    <div class="repo-section-bar">
+      <span id="diffPairLabel" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">差异对比</span>
+      <span class="spacer"></span>
+      <button class="icon-btn" id="btnDiffModeTree" title="树形视图">树形</button>
+      <button class="icon-btn" id="btnDiffModeList" title="列表视图">列表</button>
+      <button class="icon-btn" id="btnCloseDiff" title="关闭差异页签">×</button>
+    </div>
+    <div class="search-bar">
+      <input class="search-input" id="diffSearchInput" placeholder="过滤差异文件..." />
+    </div>
+    <div class="scroll-area" id="diffListArea">
+      <div class="empty">暂无差异文件</div>
+    </div>
+  </div>
 </div>
 
 <script>
@@ -1558,6 +1609,9 @@ export class MainViewProvider implements vscode.WebviewViewProvider {
   let branches = [];
   let subrepos = [];
   let independentRepos = [];
+  let diffSession = null;
+  let diffViewMode = 'tree';
+  let collapsedDiffDirs = new Set();
   let favorites = new Set();
 
   let checkedSet = new Set();
@@ -1579,6 +1633,14 @@ export class MainViewProvider implements vscode.WebviewViewProvider {
   const tabBranches = document.getElementById('tabBranches');
   const tabSubrepos = document.getElementById('tabSubrepos');
   const subrepoCountBadge = document.getElementById('subrepoCountBadge');
+  const tabDiff = document.getElementById('tabDiff');
+  const diffCountBadge = document.getElementById('diffCountBadge');
+  const paneDiff = document.getElementById('paneDiff');
+  const diffPairLabel = document.getElementById('diffPairLabel');
+  const diffSearchInput = document.getElementById('diffSearchInput');
+  const diffListArea = document.getElementById('diffListArea');
+  const btnDiffModeTree = document.getElementById('btnDiffModeTree');
+  const btnDiffModeList = document.getElementById('btnDiffModeList');
   const changeCountBadge = document.getElementById('changeCountBadge');
   const syncWrap = document.getElementById('syncWrap');
   const syncMenuBtn = document.getElementById('syncMenuBtn');
@@ -1614,9 +1676,11 @@ export class MainViewProvider implements vscode.WebviewViewProvider {
     tabCommit.classList.toggle('active', tab === 'commit');
     tabBranches.classList.toggle('active', tab === 'branches');
     tabSubrepos.classList.toggle('active', tab === 'subrepos');
+    tabDiff.classList.toggle('active', tab === 'diff');
     paneCommit.classList.toggle('active', tab === 'commit');
     paneBranches.classList.toggle('active', tab === 'branches');
     paneSubrepos.classList.toggle('active', tab === 'subrepos');
+    paneDiff.classList.toggle('active', tab === 'diff');
     branchPill.classList.toggle('in-branches', tab === 'branches');
     if (tab === 'branches' && focusSearch) {
       setTimeout(() => searchInput.focus(), 30);
@@ -1626,6 +1690,14 @@ export class MainViewProvider implements vscode.WebviewViewProvider {
   tabCommit.addEventListener('click', () => setActiveTab('commit'));
   tabBranches.addEventListener('click', () => setActiveTab('branches', true));
   tabSubrepos.addEventListener('click', () => setActiveTab('subrepos'));
+  tabDiff.addEventListener('click', () => setActiveTab('diff'));
+  document.getElementById('btnCloseDiff').addEventListener('click', () => {
+    vscode.postMessage({ type: 'closeDiffSession' });
+    setActiveTab('branches');
+  });
+  btnDiffModeTree.addEventListener('click', () => { diffViewMode = 'tree'; renderDiffSession(); });
+  btnDiffModeList.addEventListener('click', () => { diffViewMode = 'list'; renderDiffSession(); });
+  diffSearchInput.addEventListener('input', renderDiffSession);
   menuSubrepos.addEventListener('click', () => {
     syncMenu.classList.remove('open');
     setActiveTab('subrepos');
@@ -1770,6 +1842,35 @@ export class MainViewProvider implements vscode.WebviewViewProvider {
     const msg = event.data;
     if (msg.type === 'switchTab') {
       setActiveTab(msg.tab, !!msg.focusSearch);
+      return;
+    }
+    if (msg.type === 'diffSession') {
+      diffSession = msg.session || null;
+      collapsedDiffDirs.clear();
+      if (diffSession && diffSession.files && diffSession.files.length > 0) {
+        tabDiff.style.display = 'inline-flex';
+        diffCountBadge.textContent = String(diffSession.files.length);
+        renderDiffSession();
+        if (msg.autoFocus) {
+          setActiveTab('diff');
+        }
+      } else {
+        tabDiff.style.display = 'none';
+        if (activeTab === 'diff') {
+          setActiveTab('commit');
+        }
+      }
+      return;
+    }
+    if (msg.type === 'diffActiveIndex') {
+      if (diffSession) {
+        diffSession.activeIndex = msg.activeIndex;
+        renderDiffSession();
+        const activeEl = diffListArea.querySelector('.diff-file-active');
+        if (activeEl) {
+          activeEl.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+        }
+      }
       return;
     }
     if (msg.type === 'state') {
@@ -2445,6 +2546,101 @@ export class MainViewProvider implements vscode.WebviewViewProvider {
       card.appendChild(actions);
       subrepoListArea.appendChild(card);
     }
+  }
+
+  function renderDiffSession() {
+    btnDiffModeTree.classList.toggle('active-mode', diffViewMode === 'tree');
+    btnDiffModeList.classList.toggle('active-mode', diffViewMode === 'list');
+    diffListArea.innerHTML = '';
+
+    if (!diffSession || !diffSession.files || diffSession.files.length === 0) {
+      diffListArea.innerHTML = '<div class="empty">暂无差异文件</div>';
+      return;
+    }
+
+    diffPairLabel.textContent = diffSession.currentLabel + ' ↔ ' + diffSession.targetRef;
+    diffPairLabel.title = diffPairLabel.textContent;
+
+    const q = diffSearchInput.value.trim().toLowerCase();
+    const indexedFiles = diffSession.files
+      .map((f, idx) => ({ ...f, origIndex: idx }))
+      .filter((f) => !q || f.path.toLowerCase().includes(q));
+
+    if (indexedFiles.length === 0) {
+      diffListArea.innerHTML = '<div class="empty">没有匹配的差异文件</div>';
+      return;
+    }
+
+    const statusToClass = (st) => {
+      if (st === 'A') return 'added';
+      if (st === 'D') return 'deleted';
+      if (st === 'R') return 'renamed';
+      return 'modified';
+    };
+
+    if (diffViewMode === 'list' || q) {
+      for (const f of indexedFiles) {
+        const parts = f.path.split('/');
+        const name = parts.pop();
+        const dir = parts.join('/');
+        const isActive = f.origIndex === diffSession.activeIndex;
+
+        const row = document.createElement('div');
+        row.className = 'tree-row' + (isActive ? ' branch-row selected diff-file-active' : '');
+        row.style.paddingLeft = '10px';
+        row.innerHTML =
+          '<span class="label" title="' + esc(f.path) + '"><span class="' + (isActive ? '' : 'st-' + statusToClass(f.status)) + '">' + esc(name) + '</span>'
+          + (dir ? '<span class="list-dir">' + esc(dir) + '</span>' : '') + '</span>'
+          + '<span class="status-badge ' + (isActive ? '' : 'st-' + statusToClass(f.status)) + '">' + esc(f.status) + '</span>';
+        row.addEventListener('click', () => {
+          diffSession.activeIndex = f.origIndex;
+          renderDiffSession();
+          vscode.postMessage({ type: 'selectDiffSessionFile', index: f.origIndex });
+        });
+        diffListArea.appendChild(row);
+      }
+      return;
+    }
+
+    // Compact folder tree for diff files
+    const tree = compactDirTree(buildDirTree(indexedFiles));
+    const renderDiffTreeNode = (node, depth) => {
+      const dirs = Array.from(node.dirs.values()).sort((a, b) => a.path.localeCompare(b.path));
+      for (const dir of dirs) {
+        const isCollapsed = collapsedDiffDirs.has(dir.path);
+        const row = document.createElement('div');
+        row.className = 'tree-row';
+        row.style.paddingLeft = (6 + depth * 12) + 'px';
+        row.innerHTML =
+          '<span class="chevron">' + (isCollapsed ? '▸' : '▾') + '</span>'
+          + '<span class="label" title="' + esc(dir.path) + '">' + dir.segments.map(s => esc(s)).join('<span class="compact-sep">/</span>') + '</span>';
+        row.addEventListener('click', () => {
+          if (isCollapsed) collapsedDiffDirs.delete(dir.path);
+          else collapsedDiffDirs.add(dir.path);
+          renderDiffSession();
+        });
+        diffListArea.appendChild(row);
+        if (!isCollapsed) renderDiffTreeNode(dir, depth + 1);
+      }
+      const files = [...node.files].sort((a, b) => a.path.localeCompare(b.path));
+      for (const f of files) {
+        const name = f.path.split('/').pop();
+        const isActive = f.origIndex === diffSession.activeIndex;
+        const row = document.createElement('div');
+        row.className = 'tree-row' + (isActive ? ' branch-row selected diff-file-active' : '');
+        row.style.paddingLeft = (18 + depth * 12) + 'px';
+        row.innerHTML =
+          '<span class="label ' + (isActive ? '' : 'st-' + statusToClass(f.status)) + '" title="' + esc(f.path) + '">' + esc(name) + '</span>'
+          + '<span class="status-badge ' + (isActive ? '' : 'st-' + statusToClass(f.status)) + '">' + esc(f.status) + '</span>';
+        row.addEventListener('click', () => {
+          diffSession.activeIndex = f.origIndex;
+          renderDiffSession();
+          vscode.postMessage({ type: 'selectDiffSessionFile', index: f.origIndex });
+        });
+        diffListArea.appendChild(row);
+      }
+    };
+    renderDiffTreeNode(tree, 0);
   }
 
   function esc(s) {

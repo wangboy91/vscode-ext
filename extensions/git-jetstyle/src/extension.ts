@@ -132,9 +132,23 @@ export function activate(context: vscode.ExtensionContext): void {
       ? Math.max(0, entries.findIndex((e) => e.path === focusPath))
       : 0;
 
-    await DiffPanel.show(() => getGitService(repo?.path), targetRef, entries, startIndex, () => {
-      void refreshAll();
-    });
+    if (entries.length > 0) {
+      const currentBranch = await git.getCurrentBranch();
+      mainProvider.setDiffSession(currentBranch, targetRef, entries, startIndex, targetRef !== 'HEAD');
+    }
+
+    await DiffPanel.show(
+      () => getGitService(repo?.path),
+      targetRef,
+      entries,
+      startIndex,
+      () => {
+        void refreshAll();
+      },
+      (activeIdx) => {
+        mainProvider.updateActiveDiffIndex(activeIdx);
+      }
+    );
   };
 
   const openMergeForFile = async (relativeFilePath?: string, explicitRepoPath?: string) => {
@@ -192,6 +206,9 @@ export function activate(context: vscode.ExtensionContext): void {
     {
       onOpenFileDiff: (filePath) => {
         void openDiffWithRef('HEAD', filePath);
+      },
+      onSelectDiffSessionFile: (index) => {
+        void DiffPanel.selectFileByIndex(index);
       },
       onOpenThreeWayMerge: (filePath) => {
         void openMergeForFile(filePath);

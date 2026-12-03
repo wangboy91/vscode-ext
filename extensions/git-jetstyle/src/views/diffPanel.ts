@@ -9,11 +9,14 @@ export class DiffPanel {
   private currentIndex = 0;
   private targetRef = 'HEAD';
   private undoStack: Map<string, string[]> = new Map();
+  private onActiveFileChanged?: (index: number) => void;
 
   private constructor(
     private readonly getGitService: () => GitService | undefined,
-    private readonly onFileModified: () => void
+    private readonly onFileModified: () => void,
+    onActiveFileChanged?: (index: number) => void
   ) {
+    this.onActiveFileChanged = onActiveFileChanged;
     this.panel = vscode.window.createWebviewPanel(
       'gitJetStyle.diffPanel',
       'Git-JetStyle: 差异对比',
@@ -36,12 +39,13 @@ export class DiffPanel {
       try {
         switch (msg.type) {
           case 'ready':
-            await this.sendCurrentFile();
+            await this.sendCurrentFile('first');
             break;
           case 'selectFile':
             if (typeof msg.index === 'number' && msg.index >= 0 && msg.index < this.files.length) {
               this.currentIndex = msg.index;
-              await this.sendCurrentFile();
+              this.onActiveFileChanged?.(this.currentIndex);
+              await this.sendCurrentFile(msg.focusHunk === 'last' ? 'last' : 'first');
             }
             break;
           case 'refresh':
@@ -91,7 +95,8 @@ export class DiffPanel {
     targetRef: string,
     files: DiffFileEntry[],
     initialIndex: number,
-    onFileModified: () => void
+    onFileModified: () => void,
+    onActiveFileChanged?: (index: number) => void
   ): Promise<void> {
     if (files.length === 0) {
       vscode.window.showInformationMessage(`当前工作树与 '${targetRef}' 没有任何差异`);
@@ -99,8 +104,9 @@ export class DiffPanel {
     }
 
     if (!DiffPanel.currentPanel) {
-      DiffPanel.currentPanel = new DiffPanel(getGitService, onFileModified);
+      DiffPanel.currentPanel = new DiffPanel(getGitService, onFileModified, onActiveFileChanged);
     } else {
+      DiffPanel.currentPanel.onActiveFileChanged = onActiveFileChanged;
       DiffPanel.currentPanel.panel.reveal(vscode.ViewColumn.Active);
     }
 
@@ -108,7 +114,21 @@ export class DiffPanel {
     inst.targetRef = targetRef;
     inst.files = files;
     inst.currentIndex = Math.max(0, Math.min(initialIndex, files.length - 1));
-    await inst.sendCurrentFile();
+    inst.onActiveFileChanged?.(inst.currentIndex);
+    await inst.sendCurrentFile('first');
+  }
+
+  static async selectFileByIndex(index: number): Promise<void> {
+    const inst = DiffPanel.currentPanel;
+    if (!inst) {
+      return;
+    }
+    if (index >= 0 && index < inst.files.length) {
+      inst.panel.reveal(vscode.ViewColumn.Active);
+      inst.currentIndex = index;
+      inst.onActiveFileChanged?.(inst.currentIndex);
+      await inst.sendCurrentFile('first');
+    }
   }
 
   private pushUndo(filePath: string, content: string): void {
@@ -151,7 +171,7 @@ export class DiffPanel {
     this.onFileModified();
   }
 
-  private async sendCurrentFile(): Promise<void> {
+  private async sendCurrentFile(focusHunk?: 'first' | 'last'): Promise<void> {
     const git = this.getGitService();
     const entry = this.files[this.currentIndex];
     if (!git || !entry) {
@@ -172,6 +192,7 @@ export class DiffPanel {
       currentIndex: this.currentIndex,
       currentFile: entry,
       hunks,
+      focusHunk,
       canUndo: (this.undoStack.get(entry.path)?.length || 0) > 0
     });
   }
@@ -454,12 +475,42 @@ export class DiffPanel {
   btnApplyAll.addEventListener('click', () => vscode.postMessage({ type: 'applyAllFromRight' }));
 
   function jumpHunk(delta) {
-    if (changeHunkIds.length === 0) return;
-    activeHunkCursor = (activeHunkCursor + delta + changeHunkIds.length) % changeHunkIds.length;
+    if (!state) return;
+    if (changeHunkIds.length === 0) {
+      // No diff hunks in current file -> directly step to next/prev file
+      if (delta > 0 && state.currentIndex < state.files.length - 1) {
+        vscode.postMessage({ type: 'selectFile', index: state.currentIndex + 1, focusHunk: 'first' });
+      } else if (delta < 0 && state.currentIndex > 0) {
+        vscode.postMessage({ type: 'selectFile', index: state.currentIndex - 1, focusHunk: 'last' });
+      }
+      return;
+    }
+
+    if (delta > 0) {
+      if (activeHunkCursor < changeHunkIds.length - 1) {
+        activeHunkCursor++;
+        scrollToActiveHunk('smooth');
+      } else if (state.currentIndex < state.files.length - 1) {
+        // Cross-file jump to next file's first diff hunk
+        vscode.postMessage({ type: 'selectFile', index: state.currentIndex + 1, focusHunk: 'first' });
+      }
+    } else {
+      if (activeHunkCursor > 0) {
+        activeHunkCursor--;
+        scrollToActiveHunk('smooth');
+      } else if (state.currentIndex > 0) {
+        // Cross-file jump to previous file's last diff hunk
+        vscode.postMessage({ type: 'selectFile', index: state.currentIndex - 1, focusHunk: 'last' });
+      }
+    }
+  }
+
+  function scrollToActiveHunk(behavior) {
+    if (activeHunkCursor < 0 || activeHunkCursor >= changeHunkIds.length) return;
     const id = changeHunkIds[activeHunkCursor];
     const el = leftInner.querySelector('[data-hunk-start="' + id + '"]');
     if (el) {
-      el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      el.scrollIntoView({ behavior: behavior || 'smooth', block: 'center' });
     }
   }
   btnPrevHunk.addEventListener('click', () => jumpHunk(-1));
@@ -579,6 +630,15 @@ export class DiffPanel {
     leftInner.appendChild(fragL);
     gutterInner.appendChild(fragG);
     rightInner.appendChild(fragR);
+
+    if (changeHunkIds.length > 0 && state.focusHunk) {
+      activeHunkCursor = state.focusHunk === 'last' ? changeHunkIds.length - 1 : 0;
+      requestAnimationFrame(() => scrollToActiveHunk('auto'));
+    } else {
+      leftPane.scrollTop = 0;
+      gutterPane.scrollTop = 0;
+      rightPane.scrollTop = 0;
+    }
   }
 
   function escapeHtml(s) {
