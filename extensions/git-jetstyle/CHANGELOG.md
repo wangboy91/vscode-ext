@@ -2,6 +2,12 @@
 
 All notable changes to **Git-JetStyle** will be documented in this file.
 
+## [0.2.10] - 2026-12-03
+
+### Fixed
+- 修复多仓 Subtree 状态误判 Bug（此前仅匹配固定格式的 `Sync ... from <repo> <hash>`，当同步消息带分支名如 `Sync GraphAgentRuntime from StorySuite develop <hash>` 或已合并协作者历史提交时，会误报为“协作者有新提交，需拉取”并拦截推送）。
+- 升级为 **目录树历史哈希校验（`isRemoteTreeInLocalHistory`）**：直接比对远端子仓 `tree hash` 是否已存在于本地 `HEAD` 该子目录的祖先提交历史中，无论提交消息格式如何，只要远端版本已在本地历史内即精准识别为「本地有新改动，待推送」并允许安全推送。
+
 ## [0.2.9] - 2026-12-03
 
 ### Improved

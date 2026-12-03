@@ -169,6 +169,54 @@ export class SubrepoService {
     await this.runGit(['remote', 'remove', name]);
   }
 
+  /**
+   * Mathematically verify whether remoteTree is already an ancestor state of HEAD:<prefix>.
+   * Works regardless of commit message format (Sync with/without branch name, collaborator commits already merged, etc.).
+   */
+  private async isRemoteTreeInLocalHistory(
+    headHash: string,
+    prefix: string,
+    remoteTree: string,
+    remoteSubject: string
+  ): Promise<boolean> {
+    // 1. Fast path: Sync commit message carrying source commit hash (with or without branch name)
+    const syncMatch = (remoteSubject || '').match(/^Sync\s+.+\s+([0-9a-f]{7,40})$/i);
+    if (syncMatch) {
+      const prevSource = syncMatch[1];
+      const prevTree = (await this.runGit(['rev-parse', `${prevSource}:${prefix}`], true)).trim();
+      if (prevTree === remoteTree) {
+        try {
+          await this.runGit(['merge-base', '--is-ancestor', prevSource, headHash]);
+          return true;
+        } catch {
+          // continue to full tree-history check
+        }
+      }
+    }
+
+    // 2. Universal tree-hash check across recent ancestor commits touching <prefix>
+    const logOut = (
+      await this.runGit(['log', '-n', '80', '--pretty=format:%H', headHash, '--', prefix], true)
+    ).trim();
+    if (!logOut) {
+      return false;
+    }
+    const commits = logOut.split(/\r?\n/).filter(Boolean);
+    if (commits.length === 0) {
+      return false;
+    }
+
+    const specs = commits.map((h) => `${h}:${prefix}`);
+    const treesOut = (await this.runGit(['rev-parse', ...specs], true)).trim();
+    for (const line of treesOut.split(/\r?\n/)) {
+      if (line.trim() === remoteTree) {
+        return true;
+      }
+    }
+
+    return false;
+  }
+
   async getSubrepoStatuses(
     branch: string,
     configuredMappings: Record<string, string> = {},
@@ -220,29 +268,16 @@ export class SubrepoService {
         state = 'synced';
         stateLabel = '已一致';
       } else {
-        // Check if remote head was produced by a previous Sync from this monorepo
-        const syncMatch = (subject || '').match(/^Sync\s+\S+\s+from\s+\S+\s+([0-9a-f]{7,40})$/i);
-        if (syncMatch) {
-          const prevSource = syncMatch[1];
-          const prevTree = (await this.runGit(['rev-parse', `${prevSource}:${m.prefix}`], true)).trim();
-          let isAncestor = false;
-          try {
-            await this.runGit(['merge-base', '--is-ancestor', prevSource, headHash]);
-            isAncestor = true;
-          } catch {
-            isAncestor = false;
-          }
-
-          if (prevTree === remoteTree && isAncestor) {
-            state = 'ahead';
-            stateLabel = '本地有新改动，待推送';
-          } else {
-            state = 'diverged';
-            stateLabel = '双向有差异，请先拉取';
-          }
+        const remoteInHistory = await this.isRemoteTreeInLocalHistory(
+          headHash,
+          m.prefix,
+          remoteTree,
+          subject || ''
+        );
+        if (remoteInHistory) {
+          state = 'ahead';
+          stateLabel = '本地有新改动，待推送';
         } else {
-          // Remote head is an independent commit from a collaborator!
-          // Check if local tree changed since last merge of this remote or just mark behind/diverged
           state = 'behind';
           stateLabel = '协作者有新提交，需拉取';
         }
@@ -341,26 +376,10 @@ export class SubrepoService {
         return `${prefix} 与 ${remote}/${branch} 已完全一致，无需推送`;
       }
 
-      // Check if remote has an independent collaborator commit that hasn't been merged into HEAD
+      // Verify remoteTree is already an ancestor state in HEAD:<prefix> (prevents overwriting unseen collaborator commits)
       const subject = (await this.runGit(['log', '-1', '--format=%s', remoteBase])).trim();
-      const syncMatch = subject.match(/^Sync\s+\S+\s+from\s+\S+\s+([0-9a-f]{7,40})$/i);
-      if (syncMatch) {
-        const prevSource = syncMatch[1];
-        const prevTree = (await this.runGit(['rev-parse', `${prevSource}:${prefix}`], true)).trim();
-        if (prevTree !== remoteTree) {
-          throw new Error(
-            `${prefix} 远端树与记录的来源不一致，请先点击「拉取合并」同步协作者代码后再推送`
-          );
-        }
-        try {
-          await this.runGit(['merge-base', '--is-ancestor', prevSource, headHash]);
-        } catch {
-          throw new Error(
-            `当前分支未包含 ${remote}/${branch} 上次同步的基线提交 (${prevSource.slice(0, 7)})，请先拉取/合并主仓`
-          );
-        }
-      } else {
-        // Check if remoteBase was already merged into HEAD (e.g. via pullSubrepo)
+      const remoteInHistory = await this.isRemoteTreeInLocalHistory(headHash, prefix, remoteTree, subject);
+      if (!remoteInHistory) {
         let merged = false;
         try {
           await this.runGit(['merge-base', '--is-ancestor', remoteBase, headHash]);
@@ -368,15 +387,10 @@ export class SubrepoService {
         } catch {
           merged = false;
         }
-        // Also check recent commit message from squash pull
         if (!merged) {
-          const recentLog = await this.runGit(['log', '-n', '20', '--pretty=format:%s'], true);
-          const hasSquashPull = recentLog.includes(`Sync pull ${prefix} from ${remote}/${branch}`);
-          if (!hasSquashPull) {
-            throw new Error(
-              `${remote}/${branch} 有协作者的独立提交（"${subject}"），为防止覆盖他人代码，请先点击「拉取合并」后再推送`
-            );
-          }
+          throw new Error(
+            `${remote}/${branch} 有尚未合入当前分支的远端提交（"${subject}"），为防止覆盖他人代码，请先点击「拉取合并」后再推送`
+          );
         }
       }
 
