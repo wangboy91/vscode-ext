@@ -2,7 +2,7 @@
   "name": "git-jetstyle",
   "displayName": "Git-JetStyle",
   "description": "Clean, JetBrains-style Git workflow for VS Code: branch tree popup, checkbox commit panel, cross-branch diff with << apply, and 3-way merge editor.",
-  "version": "0.2.30",
+  "version": "0.2.31",
   "publisher": "wangboy91",
   "license": "MIT",
   "homepage": "https://github.com/wangboy91/vscode-ext/tree/main/extensions/git-jetstyle#readme",

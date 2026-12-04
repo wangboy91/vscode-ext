@@ -11,6 +11,19 @@ import { MergePanel } from './views/mergePanel';
 
 const ACTIVE_REPO_KEY = 'gitJetStyle.activeRepoPath';
 
+interface VsCodeGitRepo {
+  rootUri: vscode.Uri;
+  state: { onDidChange: vscode.Event<void> };
+}
+interface VsCodeGitApi {
+  repositories: VsCodeGitRepo[];
+  onDidOpenRepository: vscode.Event<VsCodeGitRepo>;
+  onDidCloseRepository: vscode.Event<VsCodeGitRepo>;
+}
+interface VsCodeGitExtensionExports {
+  getAPI(version: 1): VsCodeGitApi;
+}
+
 export function activate(context: vscode.ExtensionContext): void {
   let discoveredRepos: DiscoveredRepo[] = [];
   let activeRepoPath: string | undefined = context.workspaceState.get<string>(ACTIVE_REPO_KEY);
@@ -329,15 +342,69 @@ export function activate(context: vscode.ExtensionContext): void {
     })
   );
 
-  let saveTimer: NodeJS.Timeout | undefined;
+  let lightRefreshTimer: NodeJS.Timeout | undefined;
+  const scheduleLightCommitRefresh = (delayMs = 500) => {
+    if (lightRefreshTimer) {
+      clearTimeout(lightRefreshTimer);
+    }
+    lightRefreshTimer = setTimeout(() => {
+      void Promise.all([updateStatusBar(), mainProvider.refreshCommitOnly()]);
+    }, delayMs);
+  };
+
+  // Subscribe to VS Code's built-in `vscode.git` extension events (respects .gitignore & zero extra file watching!)
+  const bindBuiltInGitEvents = async () => {
+    try {
+      const gitExt = vscode.extensions.getExtension<VsCodeGitExtensionExports>('vscode.git');
+      if (!gitExt) {
+        return;
+      }
+      const exportsObj = gitExt.isActive ? gitExt.exports : await gitExt.activate();
+      const api = exportsObj?.getAPI?.(1);
+      if (!api) {
+        return;
+      }
+
+      const boundRoots = new Set<string>();
+      const attachRepo = (repo: VsCodeGitRepo) => {
+        const key = repo.rootUri.fsPath.toLowerCase();
+        if (boundRoots.has(key)) {
+          return;
+        }
+        boundRoots.add(key);
+        context.subscriptions.push(
+          repo.state.onDidChange(() => {
+            scheduleLightCommitRefresh(500);
+          })
+        );
+      };
+
+      for (const repo of api.repositories) {
+        attachRepo(repo);
+      }
+      context.subscriptions.push(
+        api.onDidOpenRepository((repo) => {
+          attachRepo(repo);
+          void refreshAll(false);
+        }),
+        api.onDidCloseRepository(() => {
+          void refreshAll(false);
+        })
+      );
+    } catch {
+      // Built-in git extension may be disabled; onDidSaveTextDocument & window focus still work cleanly
+    }
+  };
+  void bindBuiltInGitEvents();
+
   context.subscriptions.push(
     vscode.workspace.onDidSaveTextDocument(() => {
-      if (saveTimer) {
-        clearTimeout(saveTimer);
+      scheduleLightCommitRefresh(400);
+    }),
+    vscode.window.onDidChangeWindowState((state) => {
+      if (state.focused) {
+        scheduleLightCommitRefresh(400);
       }
-      saveTimer = setTimeout(() => {
-        void mainProvider.refreshCommitOnly();
-      }, 400);
     }),
     vscode.workspace.onDidChangeWorkspaceFolders(() => {
       void refreshAll();

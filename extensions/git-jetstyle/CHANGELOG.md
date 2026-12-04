@@ -2,6 +2,13 @@
 
 All notable changes to **Git-JetStyle** will be documented in this file.
 
+## [0.2.31] - 2026-12-04
+
+### Added
+- **接入 VS Code 官方 `vscode.git` 状态变更事件订阅 + 窗口聚焦自动补刷**：
+  - 零额外文件监听开销，复用 VS Code 内置 Git 的 `.gitignore` 过滤与元数据监控；
+  - 无论手动改文件、终端跑命令，还是 AI 助手（Droid / Codex / Claude Code）在后台改完代码，都会在 500ms 内静默轻量自动刷新「提交」列表与活动栏角标，同时「分支 / 多仓」继续保持按需刷新不拖慢日常体验。
+
 ## [0.2.30] - 2026-12-04
 
 ### Improved
