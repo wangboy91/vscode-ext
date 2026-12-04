@@ -296,24 +296,20 @@ export class MainViewProvider implements vscode.WebviewViewProvider {
             }
             const branch = await git!.getCurrentBranch();
             try {
+              let summary = '';
               await vscode.window.withProgress(
                 {
                   location: vscode.ProgressLocation.Notification,
                   title: `正在从 ${msg.remote}/${branch} 拉取合并到 ${msg.prefix}...`
                 },
                 async () => {
-                  await sub.pullSubrepo(msg.remote, msg.prefix, branch);
+                  summary = await sub.pullSubrepo(msg.remote, msg.prefix, branch);
                 }
               );
-              vscode.window.showInformationMessage(`已将 ${msg.remote}/${branch} 合入 ${msg.prefix}`);
+              vscode.window.showInformationMessage(summary || `已将 ${msg.remote}/${branch} 合入 ${msg.prefix}`);
             } catch (e: unknown) {
-              const errMsg = e instanceof Error ? e.message : String(e);
-              if (errMsg.toLowerCase().includes('conflict')) {
-                vscode.window.showWarningMessage(
-                  `拉取 ${msg.prefix} 产生合并冲突，已切回「提交」页签，请使用「三方合并」解决`
-                );
-                this.view?.webview.postMessage({ type: 'switchTab', tab: 'commit' });
-              } else {
+              const handled = await this.handleConflictsIfAny(`拉取子仓 ${msg.prefix}`);
+              if (!handled) {
                 throw e;
               }
             }

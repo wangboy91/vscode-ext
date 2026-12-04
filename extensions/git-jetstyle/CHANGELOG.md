@@ -2,6 +2,15 @@
 
 All notable changes to **Git-JetStyle** will be documented in this file.
 
+## [0.2.22] - 2026-12-04
+
+### Fixed
+- **彻底重构多仓「⬇ 拉取合并（`pullSubrepo`）」引擎**：
+  - 修复此前使用 `commit-tree` 同步的子仓在执行 `git subtree pull --squash` 时因无 `subtree add` 历史而拉取失败的问题。
+  - 新引擎自动查找远端提交与本地子目录的最近共同基线：
+    - **本地未改子目录（快速合入）**：原子替换子目录树并生成标准双父合并提交，拉完立刻变为 `✓ 已一致`。
+    - **双方均有改动（三方增量合并）**：精准提取协作者增量补丁并通过 `git apply --3way --directory=<prefix>` 合入，有冲突时自动切回「提交」页签并联动左中右三方合并器。
+
 ## [0.2.21] - 2026-12-03
 
 ### Added

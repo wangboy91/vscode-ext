@@ -1,4 +1,4 @@
-import { execFile } from 'child_process';
+import { execFile, spawn } from 'child_process';
 import * as fs from 'fs';
 import * as path from 'path';
 import { promisify } from 'util';
@@ -54,8 +54,53 @@ export class SubrepoService {
       if (allowNonZero && typeof error.stdout === 'string') {
         return error.stdout;
       }
-      throw new Error((error.stderr || error.message || String(err)).trim());
+      const detail = (error.stderr || error.stdout || error.message || String(err)).trim();
+      throw new Error(detail);
     }
+  }
+
+  private async runGitBuffer(args: string[]): Promise<Buffer> {
+    return new Promise((resolve, reject) => {
+      const child = spawn(this.gitExecutable || 'git', ['-c', 'core.quotepath=false', ...args], {
+        cwd: this.workspaceRoot,
+        windowsHide: true
+      });
+      const chunks: Buffer[] = [];
+      const errChunks: Buffer[] = [];
+      child.stdout.on('data', (d: Buffer) => chunks.push(d));
+      child.stderr.on('data', (d: Buffer) => errChunks.push(d));
+      child.on('error', reject);
+      child.on('close', (code) => {
+        if (code === 0) {
+          resolve(Buffer.concat(chunks));
+        } else {
+          reject(new Error(Buffer.concat(errChunks).toString('utf8').trim() || `git ${args[0]} failed (${code})`));
+        }
+      });
+    });
+  }
+
+  private async runGitWithInput(args: string[], input: Buffer): Promise<{ code: number; stdout: string; stderr: string }> {
+    return new Promise((resolve, reject) => {
+      const child = spawn(this.gitExecutable || 'git', ['-c', 'core.quotepath=false', ...args], {
+        cwd: this.workspaceRoot,
+        windowsHide: true
+      });
+      const outChunks: Buffer[] = [];
+      const errChunks: Buffer[] = [];
+      child.stdout.on('data', (d: Buffer) => outChunks.push(d));
+      child.stderr.on('data', (d: Buffer) => errChunks.push(d));
+      child.on('error', reject);
+      child.on('close', (code) => {
+        resolve({
+          code: code ?? 1,
+          stdout: Buffer.concat(outChunks).toString('utf8'),
+          stderr: Buffer.concat(errChunks).toString('utf8')
+        });
+      });
+      child.stdin.write(input);
+      child.stdin.end();
+    });
   }
 
   /**
@@ -317,9 +362,12 @@ export class SubrepoService {
 
   /**
    * Pull collaborator commits from a sub-repository into its mapped subdirectory.
+   * Handles commit-tree synced subrepos cleanly without unrelated-history failures:
+   *  - Case A (Fast-forward): local <prefix> unchanged since common base -> atomic read-tree + merge commit (-p HEAD -p remote)
+   *  - Case B (Diverged): both sides changed <prefix> -> apply only collaborator's delta via `git apply --3way --directory=<prefix>`
+   *  - Case C (Fallback): no common base found -> `git merge -X subtree=<prefix> --allow-unrelated-histories`
    */
-  async pullSubrepo(remote: string, prefix: string, branch: string): Promise<void> {
-    // Ensure working tree is clean before subtree merge
+  async pullSubrepo(remote: string, prefix: string, branch: string): Promise<string> {
     const dirty = (await this.runGit(['status', '--porcelain=v1'])).trim();
     if (dirty) {
       throw new Error('当前工作区有未提交更改，请先提交或回滚后再拉取子仓代码');
@@ -327,33 +375,95 @@ export class SubrepoService {
 
     await this.runGit(['fetch', '--no-tags', remote, `refs/heads/${branch}:refs/remotes/${remote}/${branch}`]);
 
-    try {
-      await this.runGit([
-        'subtree',
-        'pull',
-        `--prefix=${prefix}`,
-        remote,
-        branch,
-        '--squash',
-        '-m',
-        `Sync pull ${prefix} from ${remote}/${branch}`
-      ]);
-    } catch (subtreeErr: unknown) {
-      // Fallback for repos whose subtree history was created via commit-tree snapshots
-      const msg = subtreeErr instanceof Error ? subtreeErr.message : String(subtreeErr);
-      if (msg.toLowerCase().includes('conflict')) {
-        throw subtreeErr;
-      }
-      await this.runGit([
-        'merge',
-        '-X',
-        `subtree=${prefix}`,
-        '--allow-unrelated-histories',
-        '-m',
-        `Sync pull ${prefix} from ${remote}/${branch}`,
-        `refs/remotes/${remote}/${branch}`
-      ]);
+    const headHash = (await this.runGit(['rev-parse', '--verify', 'HEAD'])).trim();
+    const remoteHash = (await this.runGit(['rev-parse', '--verify', `refs/remotes/${remote}/${branch}`])).trim();
+    const localTree = (await this.runGit(['rev-parse', `${headHash}:${prefix}`], true)).trim();
+    const remoteTree = (await this.runGit(['rev-parse', `${remoteHash}^{tree}`])).trim();
+
+    if (localTree && localTree === remoteTree) {
+      return `${prefix} 与 ${remote}/${branch} 已完全一致，无需拉取`;
     }
+
+    const remoteSubject = (await this.runGit(['log', '-1', '--format=%s', remoteHash], true)).trim();
+    if (await this.isRemoteTreeInLocalHistory(headHash, remoteHash, prefix, remoteTree, remoteSubject)) {
+      return `${remote}/${branch} 的提交已包含在当前分支历史中，无需拉取`;
+    }
+
+    // Find the most recent commit in remoteHash's history that is already known to HEAD:<prefix>
+    let baseCommit = '';
+    let baseTree = '';
+    const remoteLog = (await this.runGit(['log', '-n', '40', '--pretty=format:%H%x1f%s', remoteHash], true)).trim();
+    for (const line of remoteLog.split(/\r?\n/)) {
+      if (!line.trim()) {
+        continue;
+      }
+      const [cHash, cSubj] = line.split('\x1f');
+      if (!cHash || cHash === remoteHash) {
+        continue;
+      }
+      const cTree = (await this.runGit(['rev-parse', `${cHash}^{tree}`], true)).trim();
+      if (
+        (localTree && cTree === localTree) ||
+        (await this.isRemoteTreeInLocalHistory(headHash, cHash, prefix, cTree, cSubj || ''))
+      ) {
+        baseCommit = cHash;
+        baseTree = cTree;
+        break;
+      }
+    }
+
+    const mergeMsg = `Sync pull ${prefix} from ${remote}/${branch} (${remoteHash.slice(0, 7)})`;
+
+    // Case A: Local <prefix> has NOT changed since baseCommit -> clean fast-forward replacement + true merge commit
+    if (baseCommit && baseTree && localTree && baseTree === localTree) {
+      await this.runGit(['rm', '-rf', '--quiet', '--', prefix]);
+      await this.runGit(['read-tree', `--prefix=${prefix}/`, '-u', remoteHash]);
+      const newTree = (await this.runGit(['write-tree'])).trim();
+      const mergeCommit = (
+        await this.runGit(['commit-tree', newTree, '-p', headHash, '-p', remoteHash, '-m', mergeMsg])
+      ).trim();
+      await this.runGit(['reset', '--hard', mergeCommit]);
+      return `已将 ${remote}/${branch} (${remoteHash.slice(0, 7)}) 快速合入 ${prefix}`;
+    }
+
+    // Case B: Both local and collaborator modified <prefix> since baseCommit -> 3-way delta apply
+    if (baseCommit) {
+      const patchBuf = await this.runGitBuffer(['diff', '--binary', baseCommit, remoteHash]);
+      if (patchBuf.length === 0) {
+        return `${prefix} 没有可合并的远端差异`;
+      }
+      const applyRes = await this.runGitWithInput(
+        ['apply', '--3way', `--directory=${prefix}`],
+        patchBuf
+      );
+      if (applyRes.code === 0) {
+        await this.runGit(['add', '-A', '--', prefix]);
+        const newTree = (await this.runGit(['write-tree'])).trim();
+        const mergeCommit = (
+          await this.runGit(['commit-tree', newTree, '-p', headHash, '-p', remoteHash, '-m', mergeMsg])
+        ).trim();
+        await this.runGit(['reset', '--hard', mergeCommit]);
+        return `已将 ${remote}/${branch} (${remoteHash.slice(0, 7)}) 三方合入 ${prefix}`;
+      }
+      // Check if 3-way apply left conflict markers / unmerged index entries for 3-Way Merge Editor
+      const afterStatus = (await this.runGit(['status', '--porcelain=v1'], true)).trim();
+      if (afterStatus) {
+        throw new Error(`CONFLICT: 拉取 ${prefix} 产生合并冲突，请使用三方合并器解决\n${applyRes.stderr || applyRes.stdout}`);
+      }
+      throw new Error(applyRes.stderr || applyRes.stdout || `无法将 ${remote}/${branch} 的改动应用到 ${prefix}`);
+    }
+
+    // Case C: Fallback for repos with no prior common base
+    await this.runGit([
+      'merge',
+      '-X',
+      `subtree=${prefix}`,
+      '--allow-unrelated-histories',
+      '-m',
+      mergeMsg,
+      remoteHash
+    ]);
+    return `已将 ${remote}/${branch} 合入 ${prefix}`;
   }
 
   /**
