@@ -5,6 +5,7 @@ import { GitService } from '../git/gitService';
 export class MergePanel {
   private static panels = new Map<string, MergePanel>();
   private readonly panel: vscode.WebviewPanel;
+  private isDisposed = false;
 
   private constructor(
     private readonly filePath: string,
@@ -20,6 +21,7 @@ export class MergePanel {
     );
 
     this.panel.onDidDispose(() => {
+      this.isDisposed = true;
       MergePanel.panels.delete(this.filePath);
     });
 
@@ -134,12 +136,18 @@ export class MergePanel {
   }
 
   private async loadContent(): Promise<void> {
+    if (this.isDisposed) {
+      return;
+    }
     const git = this.getGitService();
     if (!git) {
       return;
     }
 
     const data = await git.getThreeWayContent(this.filePath);
+    if (this.isDisposed) {
+      return;
+    }
     const regions: ThreeWayRegion[] = computeThreeWayRegions(data.ours, data.theirs, data.working);
     const eol = data.working.includes('\r\n') ? '\r\n' : '\n';
 

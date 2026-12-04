@@ -12,13 +12,20 @@ export class DiffPanel {
   private undoStack: Map<string, string[]> = new Map();
   private onActiveFileChanged?: (index: number) => void;
   private isWebviewReady = false;
+  private isDisposed = false;
 
   private constructor(
     private readonly getGitService: () => GitService | undefined,
     private readonly onFileModified: () => void,
-    onActiveFileChanged?: (index: number) => void
+    onActiveFileChanged: ((index: number) => void) | undefined,
+    initialState: { targetRef: string; leftRef?: string; files: DiffFileEntry[]; currentIndex: number }
   ) {
     this.onActiveFileChanged = onActiveFileChanged;
+    this.targetRef = initialState.targetRef;
+    this.leftRef = initialState.leftRef;
+    this.files = initialState.files;
+    this.currentIndex = initialState.currentIndex;
+
     this.panel = vscode.window.createWebviewPanel(
       'gitJetStyle.diffPanel',
       'Git-JetStyle: 差异对比',
@@ -27,10 +34,14 @@ export class DiffPanel {
     );
 
     this.panel.onDidDispose(() => {
+      this.isDisposed = true;
       DiffPanel.currentPanel = undefined;
     });
 
     this.panel.webview.onDidReceiveMessage(async (msg) => {
+      if (this.isDisposed) {
+        return;
+      }
       const git = this.getGitService();
       if (!git) {
         return;
@@ -107,22 +118,28 @@ export class DiffPanel {
       return;
     }
 
-    const createdNow = !DiffPanel.currentPanel;
+    const clampedIndex = Math.max(0, Math.min(initialIndex, files.length - 1));
+    const createdNow = !DiffPanel.currentPanel || DiffPanel.currentPanel.isDisposed;
     if (createdNow) {
-      DiffPanel.currentPanel = new DiffPanel(getGitService, onFileModified, onActiveFileChanged);
-    } else {
-      DiffPanel.currentPanel!.onActiveFileChanged = onActiveFileChanged;
-      DiffPanel.currentPanel!.panel.reveal(vscode.ViewColumn.Active);
+      DiffPanel.currentPanel = new DiffPanel(getGitService, onFileModified, onActiveFileChanged, {
+        targetRef,
+        leftRef,
+        files,
+        currentIndex: clampedIndex
+      });
+      DiffPanel.currentPanel.onActiveFileChanged?.(clampedIndex);
+      return;
     }
 
     const inst = DiffPanel.currentPanel!;
+    inst.onActiveFileChanged = onActiveFileChanged;
     inst.leftRef = leftRef;
     inst.targetRef = targetRef;
     inst.files = files;
-    inst.currentIndex = Math.max(0, Math.min(initialIndex, files.length - 1));
+    inst.currentIndex = clampedIndex;
+    inst.panel.reveal(vscode.ViewColumn.Active);
     inst.onActiveFileChanged?.(inst.currentIndex);
-    // Avoid double-computing & double-rendering when panel was just created (it will fire 'ready' immediately)
-    if (!createdNow || inst.isWebviewReady) {
+    if (inst.isWebviewReady) {
       await inst.sendCurrentFile('first');
     }
   }
@@ -181,6 +198,9 @@ export class DiffPanel {
   }
 
   private async sendCurrentFile(focusHunk?: 'first' | 'last'): Promise<void> {
+    if (this.isDisposed) {
+      return;
+    }
     const git = this.getGitService();
     const entry = this.files[this.currentIndex];
     if (!git || !entry) {
@@ -192,12 +212,15 @@ export class DiffPanel {
       ? (this.leftRef ? await git.getFileContentAtRef(this.leftRef, entry.oldPath || entry.path) : '')
       : git.getWorkingTreeFileContent(entry.path);
     const rightText = await git.getFileContentAtRef(this.targetRef, entry.path);
+    if (this.isDisposed) {
+      return;
+    }
     const hunks: DiffHunk[] = computeDiffHunks(leftText, rightText);
     const fileName = entry.path.split('/').pop() || entry.path;
 
     this.panel.title = `差异: ${fileName} (${this.currentIndex + 1}/${this.files.length})`;
 
-    this.panel.webview.postMessage({
+    await this.panel.webview.postMessage({
       type: 'render',
       leftLabel: isReadOnlyCommitDiff
         ? (this.leftRef ? `🔒 ${this.leftRef.slice(0, 7)} (父提交): ${entry.oldPath || entry.path}` : '(新增文件)')

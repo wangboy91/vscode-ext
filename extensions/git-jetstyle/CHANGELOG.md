@@ -2,6 +2,11 @@
 
 All notable changes to **Git-JetStyle** will be documented in this file.
 
+## [0.2.26] - 2026-12-04
+
+### Fixed
+- 修复 `DiffPanel` 新建时在赋值 `files` 前设置 `webview.html` 导致的竞态空白（`0/0 个文件`）以及异步加载期间关闭窗口报 `Webview is disposed` 的问题；同步为 `MergePanel` 补齐 `isDisposed` 生命周期保护。
+
 ## [0.2.25] - 2026-12-04
 
 ### Fixed
