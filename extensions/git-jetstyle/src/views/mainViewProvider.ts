@@ -38,6 +38,7 @@ export class MainViewProvider implements vscode.WebviewViewProvider {
   private refreshQueued = false;
   private subrepoInFlight = false;
   private subrepoQueued = false;
+  private lastSubrepoFetchTime = 0;
 
   constructor(
     private readonly context: vscode.ExtensionContext,
@@ -75,7 +76,8 @@ export class MainViewProvider implements vscode.WebviewViewProvider {
             } else if (msg.tab === 'branches') {
               void this.refreshBranchesOnly();
             } else if (msg.tab === 'subrepos') {
-              void this.refreshSubreposOnly(false);
+              const shouldFetch = Date.now() - this.lastSubrepoFetchTime > 30_000;
+              void this.refreshSubreposOnly(shouldFetch);
             }
             break;
           case 'setFileViewMode':
@@ -911,6 +913,10 @@ export class MainViewProvider implements vscode.WebviewViewProvider {
       return;
     }
     this.subrepoInFlight = true;
+    if (doFetch) {
+      this.lastSubrepoFetchTime = Date.now();
+      this.view?.webview.postMessage({ type: 'subrepoChecking', checking: true });
+    }
     try {
       const subrepos = await sub.getSubrepoStatuses(branch, subrepoMappings, doFetch, ignoredRemotes);
       this.cachedSubrepos = subrepos;
@@ -919,6 +925,9 @@ export class MainViewProvider implements vscode.WebviewViewProvider {
       // ignore
     } finally {
       this.subrepoInFlight = false;
+      if (doFetch) {
+        this.view?.webview.postMessage({ type: 'subrepoChecking', checking: false });
+      }
       if (this.subrepoQueued) {
         this.subrepoQueued = false;
         void this.refreshSubreposOnly(false);
@@ -2165,6 +2174,14 @@ export class MainViewProvider implements vscode.WebviewViewProvider {
       branches = msg.branches || [];
       favorites = new Set(msg.favorites || []);
       renderBranches();
+      return;
+    }
+    if (msg.type === 'subrepoChecking') {
+      if (msg.checking) {
+        subrepoInfo.textContent = '⏳ 正在联网检查远端子仓更新...';
+      } else {
+        subrepoInfo.textContent = '当前协同分支: ' + currentBranch + '（识别 ' + subrepos.length + ' 个子目录远程仓）';
+      }
       return;
     }
     if (msg.type === 'subrepos') {
