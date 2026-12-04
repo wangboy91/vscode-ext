@@ -33,6 +33,10 @@ export class MainViewProvider implements vscode.WebviewViewProvider {
   private diffSession: { currentLabel: string; targetRef: string; files: DiffFileEntry[]; activeIndex: number } | null = null;
   private cachedCommitFiles: DiffFileEntry[] = [];
   private cachedBranch = '';
+  private cachedSubrepos: SubrepoStatus[] = [];
+  private refreshInFlight = false;
+  private refreshQueued = false;
+  private subrepoRefreshSeq = 0;
 
   constructor(
     private readonly context: vscode.ExtensionContext,
@@ -231,7 +235,6 @@ export class MainViewProvider implements vscode.WebviewViewProvider {
 
             vscode.window.showInformationMessage(push ? '提交并推送成功' : '提交成功');
             this.view?.webview.postMessage({ type: 'commitSuccess' });
-            await this.refresh();
             this.callbacks.onAfterGitChange();
             break;
           }
@@ -815,132 +818,159 @@ export class MainViewProvider implements vscode.WebviewViewProvider {
     if (!this.view) {
       return;
     }
-    const { repos, activeRepoPath } = this.getReposState();
-    const git = this.getGitService(activeRepoPath);
-    const cfg = vscode.workspace.getConfiguration('gitJetStyle');
-    const defaultMode = cfg.get<string>('defaultFileViewMode', 'tree');
-    const showBadge = cfg.get<boolean>('showActivityBarBadge', true);
-    const subrepoMappings = cfg.get<Record<string, string>>('subrepoMappings', {});
-    const ignoredRemotes = cfg.get<string[]>('ignoredSubrepoRemotes', []);
-    const effectiveMode = this.context.globalState.get<string>(VIEW_MODE_KEY, defaultMode);
-
-    if (!git || !(await git.isGitRepo())) {
-      this.view.badge = { value: 0, tooltip: '' };
-      this.view.webview.postMessage({
-        type: 'state',
-        isRepo: false,
-        files: [],
-        recentMessages: [],
-        branch: '',
-        branches: [],
-        favorites: [],
-        aheadBehind: { ahead: 0, behind: 0 },
-        subrepos: [],
-        independentRepos: [],
-        activeRepoPath: '',
-        fileViewMode: effectiveMode
-      });
+    if (this.refreshInFlight && !fetchSubrepos) {
+      this.refreshQueued = true;
       return;
     }
+    this.refreshInFlight = true;
 
-    const [files, recentMessages, branch, branches, aheadBehind] = await Promise.all([
-      git.getStatus(),
-      git.getRecentCommitMessages(15),
-      git.getCurrentBranch(),
-      git.getBranches(),
-      git.getAheadBehind()
-    ]);
+    try {
+      const { repos, activeRepoPath } = this.getReposState();
+      const git = this.getGitService(activeRepoPath);
+      const cfg = vscode.workspace.getConfiguration('gitJetStyle');
+      const defaultMode = cfg.get<string>('defaultFileViewMode', 'tree');
+      const showBadge = cfg.get<boolean>('showActivityBarBadge', true);
+      const subrepoMappings = cfg.get<Record<string, string>>('subrepoMappings', {});
+      const ignoredRemotes = cfg.get<string[]>('ignoredSubrepoRemotes', []);
+      const effectiveMode = this.context.globalState.get<string>(VIEW_MODE_KEY, defaultMode);
 
-    this.cachedBranch = branch;
-    this.cachedCommitFiles = files
-      .filter((f) => f.status !== 'conflicted')
-      .map((f) => ({
-        path: f.path,
-        oldPath: f.originalPath,
-        status:
-          f.status === 'added' || f.status === 'untracked'
-            ? 'A'
-            : f.status === 'deleted'
-              ? 'D'
-              : f.status === 'renamed'
-                ? 'R'
-                : 'M'
-      }));
+      if (!git || !(await git.isGitRepo())) {
+        this.view.badge = { value: 0, tooltip: '' };
+        this.cachedSubrepos = [];
+        this.view.webview.postMessage({
+          type: 'state',
+          isRepo: false,
+          files: [],
+          recentMessages: [],
+          branch: '',
+          branches: [],
+          favorites: [],
+          aheadBehind: { ahead: 0, behind: 0 },
+          subrepos: [],
+          independentRepos: [],
+          activeRepoPath: '',
+          fileViewMode: effectiveMode
+        });
+        return;
+      }
 
-    let independentRepos: IndependentRepoSummary[] = [];
-    let totalBadgeCount = files.length;
+      // Phase 1 (FAST): Fetch core Git state and immediately update Commit & Branches UI
+      const [files, recentMessages, branch, branches, aheadBehind] = await Promise.all([
+        git.getStatus(),
+        git.getRecentCommitMessages(15),
+        git.getCurrentBranch(),
+        git.getBranches(),
+        git.getAheadBehind()
+      ]);
 
-    if (repos.length > 1) {
-      independentRepos = await Promise.all(
-        repos.map(async (r) => {
-          if (r.path === activeRepoPath) {
-            return {
-              ...r,
-              isActive: true,
-              branch,
-              changeCount: files.length,
-              conflictCount: files.filter((f) => f.status === 'conflicted').length,
-              ahead: aheadBehind.ahead,
-              behind: aheadBehind.behind
-            };
-          }
-          const rg = this.getGitService(r.path);
-          if (!rg) {
-            return { ...r, isActive: false, branch: '-', changeCount: 0, conflictCount: 0, ahead: 0, behind: 0 };
-          }
+      this.cachedBranch = branch;
+      this.cachedCommitFiles = files
+        .filter((f) => f.status !== 'conflicted')
+        .map((f) => ({
+          path: f.path,
+          oldPath: f.originalPath,
+          status:
+            f.status === 'added' || f.status === 'untracked'
+              ? 'A'
+              : f.status === 'deleted'
+                ? 'D'
+                : f.status === 'renamed'
+                  ? 'R'
+                  : 'M'
+        }));
+
+      let independentRepos: IndependentRepoSummary[] = [];
+      if (repos.length > 1) {
+        independentRepos = await Promise.all(
+          repos.map(async (r) => {
+            if (r.path === activeRepoPath) {
+              return {
+                ...r,
+                isActive: true,
+                branch,
+                changeCount: files.length,
+                conflictCount: files.filter((f) => f.status === 'conflicted').length,
+                ahead: aheadBehind.ahead,
+                behind: aheadBehind.behind
+              };
+            }
+            const rg = this.getGitService(r.path);
+            if (!rg) {
+              return { ...r, isActive: false, branch: '-', changeCount: 0, conflictCount: 0, ahead: 0, behind: 0 };
+            }
+            try {
+              const [rBranch, rStatus, rAb] = await Promise.all([
+                rg.getCurrentBranch(),
+                rg.getStatus(),
+                rg.getAheadBehind()
+              ]);
+              return {
+                ...r,
+                isActive: false,
+                branch: rBranch,
+                changeCount: rStatus.length,
+                conflictCount: rStatus.filter((f) => f.status === 'conflicted').length,
+                ahead: rAb.ahead,
+                behind: rAb.behind
+              };
+            } catch {
+              return { ...r, isActive: false, branch: '-', changeCount: 0, conflictCount: 0, ahead: 0, behind: 0 };
+            }
+          })
+        );
+      }
+
+      const badgeCount = showBadge ? files.length : 0;
+      this.view.badge =
+        badgeCount > 0
+          ? { value: badgeCount, tooltip: `${badgeCount} 个未提交的更改` }
+          : { value: 0, tooltip: '' };
+
+      // Send Phase 1 immediately so Commit list & badge update in <150ms!
+      this.view.webview.postMessage({
+        type: 'state',
+        isRepo: true,
+        files,
+        recentMessages,
+        branch,
+        branches,
+        favorites: this.getFavorites(),
+        aheadBehind,
+        subrepos: this.cachedSubrepos,
+        independentRepos,
+        activeRepoPath: activeRepoPath || '',
+        fileViewMode: effectiveMode
+      });
+
+      // Phase 2 (ASYNC BACKGROUND): Compute subrepo statuses without blocking Commit/Branches UI
+      const sub = this.getSubrepoService(activeRepoPath);
+      if (sub && branch && !branch.startsWith('HEAD (')) {
+        const seq = ++this.subrepoRefreshSeq;
+        const runSubrepos = async () => {
           try {
-            const [rBranch, rStatus, rAb] = await Promise.all([
-              rg.getCurrentBranch(),
-              rg.getStatus(),
-              rg.getAheadBehind()
-            ]);
-            return {
-              ...r,
-              isActive: false,
-              branch: rBranch,
-              changeCount: rStatus.length,
-              conflictCount: rStatus.filter((f) => f.status === 'conflicted').length,
-              ahead: rAb.ahead,
-              behind: rAb.behind
-            };
+            const subrepos = await sub.getSubrepoStatuses(branch, subrepoMappings, fetchSubrepos, ignoredRemotes);
+            if (seq !== this.subrepoRefreshSeq) {
+              return;
+            }
+            this.cachedSubrepos = subrepos;
+            this.view?.webview.postMessage({ type: 'subrepos', subrepos });
           } catch {
-            return { ...r, isActive: false, branch: '-', changeCount: 0, conflictCount: 0, ahead: 0, behind: 0 };
+            // ignore background subrepo errors
           }
-        })
-      );
-      totalBadgeCount = independentRepos.reduce((sum, r) => sum + r.changeCount, 0);
-    }
-
-    let subrepos: SubrepoStatus[] = [];
-    const sub = this.getSubrepoService(activeRepoPath);
-    if (sub && branch && !branch.startsWith('HEAD (')) {
-      try {
-        subrepos = await sub.getSubrepoStatuses(branch, subrepoMappings, fetchSubrepos, ignoredRemotes);
-      } catch {
-        subrepos = [];
+        };
+        if (fetchSubrepos) {
+          await runSubrepos();
+        } else {
+          void runSubrepos();
+        }
+      }
+    } finally {
+      this.refreshInFlight = false;
+      if (this.refreshQueued) {
+        this.refreshQueued = false;
+        void this.refresh(false);
       }
     }
-
-    const badgeCount = showBadge ? files.length : 0;
-    this.view.badge =
-      badgeCount > 0
-        ? { value: badgeCount, tooltip: `${badgeCount} 个未提交的更改` }
-        : { value: 0, tooltip: '' };
-
-    this.view.webview.postMessage({
-      type: 'state',
-      isRepo: true,
-      files,
-      recentMessages,
-      branch,
-      branches,
-      favorites: this.getFavorites(),
-      aheadBehind,
-      subrepos,
-      independentRepos,
-      activeRepoPath: activeRepoPath || '',
-      fileViewMode: effectiveMode
-    });
   }
 
   private getHtml(): string {
@@ -1954,6 +1984,15 @@ export class MainViewProvider implements vscode.WebviewViewProvider {
           activeEl.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
         }
       }
+      return;
+    }
+    if (msg.type === 'subrepos') {
+      subrepos = msg.subrepos || [];
+      const multiCount = independentRepos.length > 1 ? independentRepos.length : subrepos.length;
+      subrepoCountBadge.textContent = String(multiCount);
+      subrepoCountBadge.style.display = multiCount > 0 ? 'inline-block' : 'none';
+      menuSubrepoCount.textContent = multiCount > 0 ? multiCount + ' 个' : '';
+      renderSubrepos();
       return;
     }
     if (msg.type === 'state') {

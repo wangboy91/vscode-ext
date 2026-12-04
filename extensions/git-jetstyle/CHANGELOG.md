@@ -2,6 +2,14 @@
 
 All notable changes to **Git-JetStyle** will be documented in this file.
 
+## [0.2.27] - 2026-12-04
+
+### Improved
+- **彻底解决提交成功后列表迟迟不刷新、整体操作卡顿的问题**：
+  - 刷新机制拆分为 **两阶段**：阶段 1（`<150ms`）立即刷新「提交」文件列表、活动栏数字角标与「分支」状态；阶段 2 在后台异步并行计算多仓 Subtree 状态，不再阻塞提交面板刷新。
+  - 增加刷新防重入合并锁（避免提交后触发 2~3 次重叠全量刷新）。
+  - `SubrepoService.getSubrepoStatuses` 改为全子仓 `Promise.all` 并行检测。
+
 ## [0.2.26] - 2026-12-04
 
 ### Fixed

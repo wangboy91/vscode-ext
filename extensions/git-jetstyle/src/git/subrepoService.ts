@@ -288,74 +288,77 @@ export class SubrepoService {
     }
 
     const headHash = (await this.runGit(['rev-parse', 'HEAD'], true)).trim();
-    const statuses: SubrepoStatus[] = [];
-
-    for (const m of mappings) {
-      if (doFetch) {
-        try {
-          await this.runGit(['fetch', '--no-tags', m.remote, `refs/heads/${branch}:refs/remotes/${m.remote}/${branch}`]);
-        } catch {
-          // Remote branch may not exist yet; continue to inspect
+    const statuses = await Promise.all(
+      mappings.map(async (m): Promise<SubrepoStatus> => {
+        if (doFetch) {
+          try {
+            await this.runGit(['fetch', '--no-tags', m.remote, `refs/heads/${branch}:refs/remotes/${m.remote}/${branch}`]);
+          } catch {
+            // Remote branch may not exist yet; continue to inspect
+          }
         }
-      }
 
-      const localTree = (await this.runGit(['rev-parse', `${headHash}:${m.prefix}`], true)).trim();
-      const remoteRef = `refs/remotes/${m.remote}/${branch}`;
-      const remoteCommitHash = (await this.runGit(['rev-parse', '--verify', remoteRef], true)).trim();
+        const [localTreeRaw, remoteCommitRaw] = await Promise.all([
+          this.runGit(['rev-parse', `${headHash}:${m.prefix}`], true),
+          this.runGit(['rev-parse', '--verify', `refs/remotes/${m.remote}/${branch}`], true)
+        ]);
+        const localTree = localTreeRaw.trim();
+        const remoteCommitHash = remoteCommitRaw.trim();
 
-      if (!remoteCommitHash) {
-        statuses.push({
+        if (!remoteCommitHash) {
+          return {
+            ...m,
+            branch,
+            state: 'remote-missing',
+            stateLabel: `远端无 ${branch} 分支`,
+            localTree
+          };
+        }
+
+        const [remoteTreeRaw, metaRaw] = await Promise.all([
+          this.runGit(['rev-parse', `${remoteCommitHash}^{tree}`], true),
+          this.runGit(['log', '-1', '--pretty=format:%h%x09%an%x09%ar%x09%s', remoteCommitHash], true)
+        ]);
+        const remoteTree = remoteTreeRaw.trim();
+        const [shortHash, author, date, subject] = metaRaw.trim().split('\t');
+
+        let state: SubrepoSyncState = 'unknown';
+        let stateLabel = '状态未知';
+
+        if (localTree && remoteTree && localTree === remoteTree) {
+          state = 'synced';
+          stateLabel = '已一致';
+        } else {
+          const remoteInHistory = await this.isRemoteTreeInLocalHistory(
+            headHash,
+            remoteCommitHash,
+            m.prefix,
+            remoteTree,
+            subject || ''
+          );
+          if (remoteInHistory) {
+            state = 'ahead';
+            stateLabel = '本地有新改动，待推送';
+          } else {
+            state = 'behind';
+            stateLabel = '协作者有新提交，需拉取';
+          }
+        }
+
+        return {
           ...m,
           branch,
-          state: 'remote-missing',
-          stateLabel: `远端无 ${branch} 分支`,
-          localTree
-        });
-        continue;
-      }
-
-      const remoteTree = (await this.runGit(['rev-parse', `${remoteCommitHash}^{tree}`], true)).trim();
-      const metaRaw = (
-        await this.runGit(['log', '-1', '--pretty=format:%h%x09%an%x09%ar%x09%s', remoteCommitHash], true)
-      ).trim();
-      const [shortHash, author, date, subject] = metaRaw.split('\t');
-
-      let state: SubrepoSyncState = 'unknown';
-      let stateLabel = '状态未知';
-
-      if (localTree && remoteTree && localTree === remoteTree) {
-        state = 'synced';
-        stateLabel = '已一致';
-      } else {
-        const remoteInHistory = await this.isRemoteTreeInLocalHistory(
-          headHash,
-          remoteCommitHash,
-          m.prefix,
-          remoteTree,
-          subject || ''
-        );
-        if (remoteInHistory) {
-          state = 'ahead';
-          stateLabel = '本地有新改动，待推送';
-        } else {
-          state = 'behind';
-          stateLabel = '协作者有新提交，需拉取';
-        }
-      }
-
-      statuses.push({
-        ...m,
-        branch,
-        state,
-        stateLabel,
-        remoteCommitHash: shortHash || remoteCommitHash.slice(0, 7),
-        remoteCommitAuthor: author || '',
-        remoteCommitDate: date || '',
-        remoteCommitSubject: subject || '',
-        localTree,
-        remoteTree
-      });
-    }
+          state,
+          stateLabel,
+          remoteCommitHash: shortHash || remoteCommitHash.slice(0, 7),
+          remoteCommitAuthor: author || '',
+          remoteCommitDate: date || '',
+          remoteCommitSubject: subject || '',
+          localTree,
+          remoteTree
+        };
+      })
+    );
 
     return statuses;
   }
