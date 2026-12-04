@@ -31,6 +31,8 @@ export class MainViewProvider implements vscode.WebviewViewProvider {
   private view?: vscode.WebviewView;
   private pendingTab?: 'commit' | 'branches' | 'subrepos' | 'diff';
   private diffSession: { currentLabel: string; targetRef: string; files: DiffFileEntry[]; activeIndex: number } | null = null;
+  private cachedCommitFiles: DiffFileEntry[] = [];
+  private cachedBranch = '';
 
   constructor(
     private readonly context: vscode.ExtensionContext,
@@ -779,6 +781,10 @@ export class MainViewProvider implements vscode.WebviewViewProvider {
     return true;
   }
 
+  getCachedCommitDiffInfo(): { branch: string; files: DiffFileEntry[] } {
+    return { branch: this.cachedBranch, files: this.cachedCommitFiles };
+  }
+
   async focusTab(tab: 'commit' | 'branches' | 'subrepos' | 'diff'): Promise<void> {
     this.pendingTab = tab;
     await vscode.commands.executeCommand('gitJetStyle.mainView.focus');
@@ -844,6 +850,22 @@ export class MainViewProvider implements vscode.WebviewViewProvider {
       git.getBranches(),
       git.getAheadBehind()
     ]);
+
+    this.cachedBranch = branch;
+    this.cachedCommitFiles = files
+      .filter((f) => f.status !== 'conflicted')
+      .map((f) => ({
+        path: f.path,
+        oldPath: f.originalPath,
+        status:
+          f.status === 'added' || f.status === 'untracked'
+            ? 'A'
+            : f.status === 'deleted'
+              ? 'D'
+              : f.status === 'renamed'
+                ? 'R'
+                : 'M'
+      }));
 
     let independentRepos: IndependentRepoSummary[] = [];
     let totalBadgeCount = files.length;
@@ -2102,6 +2124,18 @@ export class MainViewProvider implements vscode.WebviewViewProvider {
     }
   }
 
+  let lastOpenDiffPath = '';
+  let lastOpenDiffTime = 0;
+  function openCommitFileDiff(filePath) {
+    const now = Date.now();
+    if (filePath === lastOpenDiffPath && now - lastOpenDiffTime < 450) {
+      return;
+    }
+    lastOpenDiffPath = filePath;
+    lastOpenDiffTime = now;
+    vscode.postMessage({ type: 'openDiff', path: filePath });
+  }
+
   function renderCommitFiles() {
     treeArea.innerHTML = '';
     const conflicts = allFiles.filter(f => f.status === 'conflicted');
@@ -2188,7 +2222,7 @@ export class MainViewProvider implements vscode.WebviewViewProvider {
         badge.className = 'status-badge st-' + file.status;
         badge.textContent = statusLetter(file.status);
 
-        row.addEventListener('click', () => vscode.postMessage({ type: 'openDiff', path: file.path }));
+        row.addEventListener('click', () => openCommitFileDiff(file.path));
 
         row.appendChild(chk);
         row.appendChild(label);

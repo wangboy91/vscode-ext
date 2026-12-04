@@ -119,16 +119,29 @@ export function activate(context: vscode.ExtensionContext): void {
       return;
     }
 
-    let entries: DiffFileEntry[] = await git.getDiffFilesWithWorkingTree(targetRef);
+    let entries: DiffFileEntry[];
+    let currentBranch = '';
 
+    // Fast path: clicking a file in Commit panel (HEAD) reuses already-fetched status list (0 full-repo git scans!)
     if (targetRef === 'HEAD') {
-      const statusFiles = await git.getStatus();
-      const existing = new Set(entries.map((e) => e.path));
-      for (const sf of statusFiles) {
-        if (sf.status === 'untracked' && !existing.has(sf.path)) {
-          entries.push({ path: sf.path, status: 'A' });
+      const cached = mainProvider.getCachedCommitDiffInfo();
+      if (cached.files.length > 0 && (!focusPath || cached.files.some((e) => e.path === focusPath))) {
+        entries = cached.files;
+        currentBranch = cached.branch || 'HEAD';
+      } else {
+        entries = await git.getDiffFilesWithWorkingTree(targetRef);
+        const statusFiles = await git.getStatus();
+        const existing = new Set(entries.map((e) => e.path));
+        for (const sf of statusFiles) {
+          if (sf.status === 'untracked' && !existing.has(sf.path)) {
+            entries.push({ path: sf.path, status: 'A' });
+          }
         }
+        currentBranch = await git.getCurrentBranch();
       }
+    } else {
+      entries = await git.getDiffFilesWithWorkingTree(targetRef);
+      currentBranch = await git.getCurrentBranch();
     }
 
     const startIndex = focusPath
@@ -136,7 +149,6 @@ export function activate(context: vscode.ExtensionContext): void {
       : 0;
 
     if (entries.length > 0) {
-      const currentBranch = await git.getCurrentBranch();
       mainProvider.setDiffSession(currentBranch, targetRef, entries, startIndex, targetRef !== 'HEAD');
     }
 

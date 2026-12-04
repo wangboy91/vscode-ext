@@ -11,6 +11,7 @@ export class DiffPanel {
   private targetRef = 'HEAD';
   private undoStack: Map<string, string[]> = new Map();
   private onActiveFileChanged?: (index: number) => void;
+  private isWebviewReady = false;
 
   private constructor(
     private readonly getGitService: () => GitService | undefined,
@@ -25,8 +26,6 @@ export class DiffPanel {
       { enableScripts: true, retainContextWhenHidden: true }
     );
 
-    this.panel.webview.html = this.getHtml();
-
     this.panel.onDidDispose(() => {
       DiffPanel.currentPanel = undefined;
     });
@@ -40,6 +39,7 @@ export class DiffPanel {
       try {
         switch (msg.type) {
           case 'ready':
+            this.isWebviewReady = true;
             await this.sendCurrentFile('first');
             break;
           case 'selectFile':
@@ -89,6 +89,8 @@ export class DiffPanel {
         vscode.window.showErrorMessage(`Git-JetStyle Diff: ${message}`);
       }
     });
+
+    this.panel.webview.html = this.getHtml();
   }
 
   static async show(
@@ -105,20 +107,24 @@ export class DiffPanel {
       return;
     }
 
-    if (!DiffPanel.currentPanel) {
+    const createdNow = !DiffPanel.currentPanel;
+    if (createdNow) {
       DiffPanel.currentPanel = new DiffPanel(getGitService, onFileModified, onActiveFileChanged);
     } else {
-      DiffPanel.currentPanel.onActiveFileChanged = onActiveFileChanged;
-      DiffPanel.currentPanel.panel.reveal(vscode.ViewColumn.Active);
+      DiffPanel.currentPanel!.onActiveFileChanged = onActiveFileChanged;
+      DiffPanel.currentPanel!.panel.reveal(vscode.ViewColumn.Active);
     }
 
-    const inst = DiffPanel.currentPanel;
+    const inst = DiffPanel.currentPanel!;
     inst.leftRef = leftRef;
     inst.targetRef = targetRef;
     inst.files = files;
     inst.currentIndex = Math.max(0, Math.min(initialIndex, files.length - 1));
     inst.onActiveFileChanged?.(inst.currentIndex);
-    await inst.sendCurrentFile('first');
+    // Avoid double-computing & double-rendering when panel was just created (it will fire 'ready' immediately)
+    if (!createdNow || inst.isWebviewReady) {
+      await inst.sendCurrentFile('first');
+    }
   }
 
   static async selectFileByIndex(index: number): Promise<void> {
@@ -466,6 +472,12 @@ export class DiffPanel {
     leftPane.scrollTop += e.deltaY;
     leftPane.scrollLeft += e.deltaX;
   }, { passive: false });
+  gutterInner.addEventListener('click', (e) => {
+    const btn = e.target && e.target.closest ? e.target.closest('button[data-apply-hunk]') : null;
+    if (btn) {
+      vscode.postMessage({ type: 'applyHunkFromRight', hunkId: Number(btn.getAttribute('data-apply-hunk')) });
+    }
+  });
 
   btnPrevFile.addEventListener('click', () => {
     if (state && state.currentIndex > 0) {
@@ -576,27 +588,16 @@ export class DiffPanel {
       return;
     }
 
-    const fragL = document.createDocumentFragment();
-    const fragG = document.createDocumentFragment();
-    const fragR = document.createDocumentFragment();
+    const htmlL = [];
+    const htmlG = [];
+    const htmlR = [];
 
     for (const h of hunks) {
       if (h.type === 'equal') {
         for (let i = 0; i < h.leftLines.length; i++) {
-          const rowL = document.createElement('div');
-          rowL.className = 'diff-row';
-          rowL.innerHTML = '<span class="col-ln">' + (h.leftStart + i + 1) + '</span><span class="col-code">' + escapeHtml(h.leftLines[i]) + '</span>';
-
-          const rowG = document.createElement('div');
-          rowG.className = 'gutter-row';
-
-          const rowR = document.createElement('div');
-          rowR.className = 'diff-row';
-          rowR.innerHTML = '<span class="col-ln">' + (h.rightStart + i + 1) + '</span><span class="col-code">' + escapeHtml(h.rightLines[i]) + '</span>';
-
-          fragL.appendChild(rowL);
-          fragG.appendChild(rowG);
-          fragR.appendChild(rowR);
+          htmlL.push('<div class="diff-row"><span class="col-ln">' + (h.leftStart + i + 1) + '</span><span class="col-code">' + escapeHtml(h.leftLines[i]) + '</span></div>');
+          htmlG.push('<div class="gutter-row"></div>');
+          htmlR.push('<div class="diff-row"><span class="col-ln">' + (h.rightStart + i + 1) + '</span><span class="col-code">' + escapeHtml(h.rightLines[i]) + '</span></div>');
         }
       } else {
         const maxRows = Math.max(h.leftLines.length, h.rightLines.length, 1);
@@ -610,38 +611,30 @@ export class DiffPanel {
           const leftCls = hasL ? (isPureDel ? 'row-del' : 'row-mod-left') : 'row-empty';
           const rightCls = hasR ? (isPureAdd ? 'row-add' : 'row-mod-right') : 'row-empty';
 
-          const rowL = document.createElement('div');
-          rowL.className = 'diff-row ' + leftCls;
-          if (i === 0) rowL.setAttribute('data-hunk-start', String(h.id));
-          rowL.innerHTML = '<span class="col-ln">' + (hasL ? String(h.leftStart + i + 1) : '') + '</span><span class="col-code">' + (hasL ? escapeHtml(h.leftLines[i]) : '') + '</span>';
+          htmlL.push(
+            '<div class="diff-row ' + leftCls + '"' + (i === 0 ? ' data-hunk-start="' + h.id + '"' : '') + '>'
+            + '<span class="col-ln">' + (hasL ? String(h.leftStart + i + 1) : '') + '</span>'
+            + '<span class="col-code">' + (hasL ? escapeHtml(h.leftLines[i]) : '') + '</span></div>'
+          );
 
-          const rowG = document.createElement('div');
-          rowG.className = 'gutter-row';
           if (i === 0 && !state.readOnly) {
-            const btn = document.createElement('button');
-            btn.className = 'apply-btn';
-            btn.textContent = '<<';
-            btn.title = '将右侧此块代码合入当前工作区';
-            btn.addEventListener('click', () => {
-              vscode.postMessage({ type: 'applyHunkFromRight', hunkId: h.id });
-            });
-            rowG.appendChild(btn);
+            htmlG.push('<div class="gutter-row"><button class="apply-btn" data-apply-hunk="' + h.id + '" title="将右侧此块代码合入当前工作区">&lt;&lt;</button></div>');
+          } else {
+            htmlG.push('<div class="gutter-row"></div>');
           }
 
-          const rowR = document.createElement('div');
-          rowR.className = 'diff-row ' + rightCls;
-          rowR.innerHTML = '<span class="col-ln">' + (hasR ? String(h.rightStart + i + 1) : '') + '</span><span class="col-code">' + (hasR ? escapeHtml(h.rightLines[i]) : '') + '</span>';
-
-          fragL.appendChild(rowL);
-          fragG.appendChild(rowG);
-          fragR.appendChild(rowR);
+          htmlR.push(
+            '<div class="diff-row ' + rightCls + '">'
+            + '<span class="col-ln">' + (hasR ? String(h.rightStart + i + 1) : '') + '</span>'
+            + '<span class="col-code">' + (hasR ? escapeHtml(h.rightLines[i]) : '') + '</span></div>'
+          );
         }
       }
     }
 
-    leftInner.appendChild(fragL);
-    gutterInner.appendChild(fragG);
-    rightInner.appendChild(fragR);
+    leftInner.innerHTML = htmlL.join('');
+    gutterInner.innerHTML = htmlG.join('');
+    rightInner.innerHTML = htmlR.join('');
 
     if (changeHunkIds.length > 0 && state.focusHunk) {
       activeHunkCursor = state.focusHunk === 'last' ? changeHunkIds.length - 1 : 0;

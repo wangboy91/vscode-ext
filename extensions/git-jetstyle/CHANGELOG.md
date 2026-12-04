@@ -2,6 +2,14 @@
 
 All notable changes to **Git-JetStyle** will be documented in this file.
 
+## [0.2.24] - 2026-12-04
+
+### Improved
+- **大幅优化点击/双击文件打开代码对比（Diff）的响应速度（秒开）**：
+  - 在「提交」面板点击文件时直接复用已缓存的变更列表，省去重复的全仓 `git diff` 与 `git status` 扫描。
+  - 修复双击同一文件触发两次对比、以及新建 Diff 面板重复渲染两次的问题。
+  - Diff 视图 DOM 改为一次性字符串批量渲染 + 事件委托，千行大文件毫秒级渲染。
+
 ## [0.2.23] - 2026-12-04
 
 ### Fixed
