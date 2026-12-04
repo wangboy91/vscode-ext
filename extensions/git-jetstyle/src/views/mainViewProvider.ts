@@ -69,6 +69,15 @@ export class MainViewProvider implements vscode.WebviewViewProvider {
               this.pendingTab = undefined;
             }
             break;
+          case 'tabActivated':
+            if (msg.tab === 'commit') {
+              void this.refreshCommitOnly();
+            } else if (msg.tab === 'branches') {
+              void this.refreshBranchesOnly();
+            } else if (msg.tab === 'subrepos') {
+              void this.refreshSubreposOnly(false);
+            }
+            break;
           case 'setFileViewMode':
             await this.context.globalState.update(VIEW_MODE_KEY, msg.mode === 'list' ? 'list' : 'tree');
             break;
@@ -816,6 +825,105 @@ export class MainViewProvider implements vscode.WebviewViewProvider {
 
   private getFavorites(): string[] {
     return this.context.globalState.get<string[]>(FAVORITES_KEY, []);
+  }
+
+  async refreshCommitOnly(): Promise<void> {
+    if (!this.view) {
+      return;
+    }
+    const { activeRepoPath } = this.getReposState();
+    const git = this.getGitService(activeRepoPath);
+    if (!git || !(await git.isGitRepo())) {
+      return;
+    }
+    const showBadge = vscode.workspace.getConfiguration('gitJetStyle').get<boolean>('showActivityBarBadge', true);
+    const [files, branch, aheadBehind] = await Promise.all([
+      git.getStatus(),
+      git.getCurrentBranch(),
+      git.getAheadBehind()
+    ]);
+    this.cachedBranch = branch;
+    this.cachedCommitFiles = files
+      .filter((f) => f.status !== 'conflicted')
+      .map((f) => ({
+        path: f.path,
+        oldPath: f.originalPath,
+        status:
+          f.status === 'added' || f.status === 'untracked'
+            ? 'A'
+            : f.status === 'deleted'
+              ? 'D'
+              : f.status === 'renamed'
+                ? 'R'
+                : 'M'
+      }));
+    const badgeCount = showBadge ? files.length : 0;
+    this.view.badge =
+      badgeCount > 0
+        ? { value: badgeCount, tooltip: `${badgeCount} 个未提交的更改` }
+        : { value: 0, tooltip: '' };
+    this.view.webview.postMessage({ type: 'commitFilesUpdate', files, branch, aheadBehind });
+  }
+
+  async refreshBranchesOnly(): Promise<void> {
+    if (!this.view) {
+      return;
+    }
+    const { activeRepoPath } = this.getReposState();
+    const git = this.getGitService(activeRepoPath);
+    if (!git || !(await git.isGitRepo())) {
+      return;
+    }
+    const [branch, branches, aheadBehind] = await Promise.all([
+      git.getCurrentBranch(),
+      git.getBranches(),
+      git.getAheadBehind()
+    ]);
+    this.cachedBranch = branch;
+    this.view.webview.postMessage({
+      type: 'branchesUpdate',
+      branch,
+      branches,
+      aheadBehind,
+      favorites: this.getFavorites()
+    });
+  }
+
+  async refreshSubreposOnly(doFetch = false): Promise<void> {
+    if (!this.view) {
+      return;
+    }
+    if (this.subrepoInFlight && !doFetch) {
+      this.subrepoQueued = true;
+      return;
+    }
+    const { activeRepoPath } = this.getReposState();
+    const git = this.getGitService(activeRepoPath);
+    const sub = this.getSubrepoService(activeRepoPath);
+    if (!git || !sub || !(await git.isGitRepo())) {
+      return;
+    }
+    const cfg = vscode.workspace.getConfiguration('gitJetStyle');
+    const subrepoMappings = cfg.get<Record<string, string>>('subrepoMappings', {});
+    const ignoredRemotes = cfg.get<string[]>('ignoredSubrepoRemotes', []);
+    const branch = this.cachedBranch || (await git.getCurrentBranch());
+    if (!branch || branch.startsWith('HEAD (')) {
+      return;
+    }
+    this.subrepoInFlight = true;
+    try {
+      const subrepos = await sub.getSubrepoStatuses(branch, subrepoMappings, doFetch, ignoredRemotes);
+      this.cachedSubrepos = subrepos;
+      this.view?.webview.postMessage({ type: 'subrepos', subrepos });
+    } catch {
+      // ignore
+    } finally {
+      this.subrepoInFlight = false;
+      if (this.subrepoQueued) {
+        this.subrepoQueued = false;
+        void this.refreshSubreposOnly(false);
+      }
+    }
   }
 
   async refresh(fetchSubrepos = false): Promise<void> {
@@ -1827,9 +1935,9 @@ export class MainViewProvider implements vscode.WebviewViewProvider {
     }
   }
 
-  tabCommit.addEventListener('click', () => setActiveTab('commit'));
-  tabBranches.addEventListener('click', () => setActiveTab('branches', true));
-  tabSubrepos.addEventListener('click', () => setActiveTab('subrepos'));
+  tabCommit.addEventListener('click', () => { setActiveTab('commit'); vscode.postMessage({ type: 'tabActivated', tab: 'commit' }); });
+  tabBranches.addEventListener('click', () => { setActiveTab('branches', true); vscode.postMessage({ type: 'tabActivated', tab: 'branches' }); });
+  tabSubrepos.addEventListener('click', () => { setActiveTab('subrepos'); vscode.postMessage({ type: 'tabActivated', tab: 'subrepos' }); });
   tabDiff.addEventListener('click', () => setActiveTab('diff'));
   document.getElementById('btnCloseDiff').addEventListener('click', () => {
     vscode.postMessage({ type: 'closeDiffSession' });
@@ -2024,6 +2132,39 @@ export class MainViewProvider implements vscode.WebviewViewProvider {
     if (msg.type === 'opDone') {
       if (msg.opKey) busyOps.delete(msg.opKey);
       updateBusyButtons();
+      return;
+    }
+    if (msg.type === 'commitFilesUpdate') {
+      allFiles = msg.files || [];
+      currentBranch = msg.branch || currentBranch;
+      branchPill.textContent = currentBranch + ' ▾';
+      const ab = msg.aheadBehind || { ahead: 0, behind: 0 };
+      syncMenuBtn.textContent = (ab.behind > 0 || ab.ahead > 0) ? (ab.behind + '↓ ' + ab.ahead + '↑ ▾') : '⇅ ▾';
+      inlinePull.textContent = busyOps.has('pull') ? '⏳ 拉取中...' : (ab.behind > 0 ? ('⬇ 拉取 ' + ab.behind) : '⬇ 拉取');
+      inlinePush.textContent = busyOps.has('pushCurrent') ? '⏳ 推送中...' : (ab.ahead > 0 ? ('⬆ 推送 ' + ab.ahead) : '⬆ 推送');
+      if (allFiles.length > 0) {
+        changeCountBadge.textContent = String(allFiles.length);
+        changeCountBadge.style.display = 'inline-block';
+      } else {
+        changeCountBadge.style.display = 'none';
+      }
+      const normalFiles = allFiles.filter(f => f.status !== 'conflicted');
+      const existingPaths = new Set(normalFiles.map(f => f.path));
+      for (const p of Array.from(checkedSet)) {
+        if (!existingPaths.has(p)) checkedSet.delete(p);
+      }
+      if (checkedSet.size === 0 && normalFiles.length > 0) {
+        for (const f of normalFiles) checkedSet.add(f.path);
+      }
+      renderCommitFiles();
+      return;
+    }
+    if (msg.type === 'branchesUpdate') {
+      currentBranch = msg.branch || currentBranch;
+      branchPill.textContent = currentBranch + ' ▾';
+      branches = msg.branches || [];
+      favorites = new Set(msg.favorites || []);
+      renderBranches();
       return;
     }
     if (msg.type === 'subrepos') {

@@ -329,40 +329,16 @@ export function activate(context: vscode.ExtensionContext): void {
     })
   );
 
-  let refreshTimer: NodeJS.Timeout | undefined;
-  const shouldIgnoreWatchUri = (uri: vscode.Uri): boolean => {
-    const p = uri.fsPath.replace(/\\/g, '/').toLowerCase();
-    return (
-      p.includes('/.cache/') ||
-      p.includes('/node_modules/') ||
-      p.includes('/.pytest_cache/') ||
-      p.includes('/__pycache__/') ||
-      p.includes('/dist/') ||
-      p.includes('/.next/') ||
-      p.includes('/.git/objects/') ||
-      p.includes('/.git/logs/') ||
-      p.endsWith('.log')
-    );
-  };
-
-  const scheduleRefresh = (uri: vscode.Uri) => {
-    if (shouldIgnoreWatchUri(uri)) {
-      return;
-    }
-    if (refreshTimer) {
-      clearTimeout(refreshTimer);
-    }
-    refreshTimer = setTimeout(() => {
-      void refreshAll(false);
-    }, 1200);
-  };
-
-  const watcher = vscode.workspace.createFileSystemWatcher('**/*');
-  watcher.onDidChange(scheduleRefresh);
-  watcher.onDidCreate(scheduleRefresh);
-  watcher.onDidDelete(scheduleRefresh);
+  let saveTimer: NodeJS.Timeout | undefined;
   context.subscriptions.push(
-    watcher,
+    vscode.workspace.onDidSaveTextDocument(() => {
+      if (saveTimer) {
+        clearTimeout(saveTimer);
+      }
+      saveTimer = setTimeout(() => {
+        void mainProvider.refreshCommitOnly();
+      }, 400);
+    }),
     vscode.workspace.onDidChangeWorkspaceFolders(() => {
       void refreshAll();
     }),
