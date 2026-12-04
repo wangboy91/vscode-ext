@@ -2,6 +2,11 @@
 
 All notable changes to **Git-JetStyle** will be documented in this file.
 
+## [0.2.25] - 2026-12-04
+
+### Fixed
+- 修复工作区全部提交干净后左侧活动栏数字角标仍残留旧数字的问题：改用 `{ value: 0, tooltip: '' }` 显式清零角标，且严格只统计当前活跃仓库的未提交文件数，与「提交」页签数量 1:1 一致。
+
 ## [0.2.24] - 2026-12-04
 
 ### Improved

@@ -825,7 +825,7 @@ export class MainViewProvider implements vscode.WebviewViewProvider {
     const effectiveMode = this.context.globalState.get<string>(VIEW_MODE_KEY, defaultMode);
 
     if (!git || !(await git.isGitRepo())) {
-      this.view.badge = undefined;
+      this.view.badge = { value: 0, tooltip: '' };
       this.view.webview.postMessage({
         type: 'state',
         isRepo: false,
@@ -921,10 +921,11 @@ export class MainViewProvider implements vscode.WebviewViewProvider {
       }
     }
 
+    const badgeCount = showBadge ? files.length : 0;
     this.view.badge =
-      showBadge && totalBadgeCount > 0
-        ? { value: totalBadgeCount, tooltip: `${totalBadgeCount} 个未提交的更改` }
-        : undefined;
+      badgeCount > 0
+        ? { value: badgeCount, tooltip: `${badgeCount} 个未提交的更改` }
+        : { value: 0, tooltip: '' };
 
     this.view.webview.postMessage({
       type: 'state',
