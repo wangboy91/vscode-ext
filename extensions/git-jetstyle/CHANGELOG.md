@@ -2,6 +2,13 @@
 
 All notable changes to **Git-JetStyle** will be documented in this file.
 
+## [0.2.29] - 2026-12-04
+
+### Fixed
+- **修复多仓识别在后台持续刷新时被误丢弃导致显示 `0 个子目录远程仓库` 的 Bug**：
+  - 根因：`FileSystemWatcher` 监听了 `.cache/`、`*.log`、`node_modules/` 等高频写入目录，不断触发刷新并递增序号，导致异步多仓检测结果被持续丢弃且拖慢整个插件。
+  - 现已过滤掉 `.cache/`、`node_modules/`、`dist/`、`*.log`、`.git/objects/` 等噪声路径，并将多仓后台刷新改为防重入队列（不再丢弃结果），兼顾极速响应与 100% 稳定识别。
+
 ## [0.2.28] - 2026-12-04
 
 ### Fixed & Improved

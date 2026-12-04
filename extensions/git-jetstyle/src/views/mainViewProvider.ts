@@ -36,7 +36,8 @@ export class MainViewProvider implements vscode.WebviewViewProvider {
   private cachedSubrepos: SubrepoStatus[] = [];
   private refreshInFlight = false;
   private refreshQueued = false;
-  private subrepoRefreshSeq = 0;
+  private subrepoInFlight = false;
+  private subrepoQueued = false;
 
   constructor(
     private readonly context: vscode.ExtensionContext,
@@ -948,23 +949,30 @@ export class MainViewProvider implements vscode.WebviewViewProvider {
       // Phase 2 (ASYNC BACKGROUND): Compute subrepo statuses without blocking Commit/Branches UI
       const sub = this.getSubrepoService(activeRepoPath);
       if (sub && branch && !branch.startsWith('HEAD (')) {
-        const seq = ++this.subrepoRefreshSeq;
-        const runSubrepos = async () => {
+        const runSubrepos = async (doFetch: boolean) => {
+          if (this.subrepoInFlight && !doFetch) {
+            this.subrepoQueued = true;
+            return;
+          }
+          this.subrepoInFlight = true;
           try {
-            const subrepos = await sub.getSubrepoStatuses(branch, subrepoMappings, fetchSubrepos, ignoredRemotes);
-            if (seq !== this.subrepoRefreshSeq) {
-              return;
-            }
+            const subrepos = await sub.getSubrepoStatuses(branch, subrepoMappings, doFetch, ignoredRemotes);
             this.cachedSubrepos = subrepos;
             this.view?.webview.postMessage({ type: 'subrepos', subrepos });
           } catch {
             // ignore background subrepo errors
+          } finally {
+            this.subrepoInFlight = false;
+            if (this.subrepoQueued) {
+              this.subrepoQueued = false;
+              void runSubrepos(false);
+            }
           }
         };
         if (fetchSubrepos) {
-          await runSubrepos();
+          await runSubrepos(true);
         } else {
-          void runSubrepos();
+          void runSubrepos(false);
         }
       }
     } finally {

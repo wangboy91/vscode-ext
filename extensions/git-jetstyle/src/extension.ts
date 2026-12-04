@@ -102,13 +102,16 @@ export function activate(context: vscode.ExtensionContext): void {
   let mainProvider: MainViewProvider;
   let historyProvider: HistoryViewProvider;
 
-  const refreshAll = async () => {
+  const refreshAll = async (includeHistory = true) => {
     rescanRepos();
-    await Promise.all([
+    const tasks: Promise<unknown>[] = [
       updateStatusBar(),
-      mainProvider.refresh(),
-      historyProvider.refresh()
-    ]);
+      mainProvider.refresh()
+    ];
+    if (includeHistory) {
+      tasks.push(historyProvider.refresh());
+    }
+    await Promise.all(tasks);
   };
 
   const openDiffWithRef = async (targetRef: string, focusPath?: string) => {
@@ -327,13 +330,31 @@ export function activate(context: vscode.ExtensionContext): void {
   );
 
   let refreshTimer: NodeJS.Timeout | undefined;
-  const scheduleRefresh = () => {
+  const shouldIgnoreWatchUri = (uri: vscode.Uri): boolean => {
+    const p = uri.fsPath.replace(/\\/g, '/').toLowerCase();
+    return (
+      p.includes('/.cache/') ||
+      p.includes('/node_modules/') ||
+      p.includes('/.pytest_cache/') ||
+      p.includes('/__pycache__/') ||
+      p.includes('/dist/') ||
+      p.includes('/.next/') ||
+      p.includes('/.git/objects/') ||
+      p.includes('/.git/logs/') ||
+      p.endsWith('.log')
+    );
+  };
+
+  const scheduleRefresh = (uri: vscode.Uri) => {
+    if (shouldIgnoreWatchUri(uri)) {
+      return;
+    }
     if (refreshTimer) {
       clearTimeout(refreshTimer);
     }
     refreshTimer = setTimeout(() => {
-      void refreshAll();
-    }, 500);
+      void refreshAll(false);
+    }, 1200);
   };
 
   const watcher = vscode.workspace.createFileSystemWatcher('**/*');
