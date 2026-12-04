@@ -343,7 +343,6 @@ export class MainViewProvider implements vscode.WebviewViewProvider {
             );
             vscode.window.showInformationMessage(summary);
             await this.refresh(false);
-            this.callbacks.onAfterGitChange();
             break;
           }
           case 'pushAllSubrepos': {
@@ -741,6 +740,10 @@ export class MainViewProvider implements vscode.WebviewViewProvider {
         const message = err instanceof Error ? err.message : String(err);
         vscode.window.showErrorMessage(`Git-JetStyle: ${message}`);
         this.view?.webview.postMessage({ type: 'busy', busy: false });
+      } finally {
+        if (msg.opKey) {
+          this.view?.webview.postMessage({ type: 'opDone', opKey: msg.opKey });
+        }
       }
     });
   }
@@ -1717,6 +1720,30 @@ export class MainViewProvider implements vscode.WebviewViewProvider {
   let diffViewMode = 'tree';
   let collapsedDiffDirs = new Set();
   let favorites = new Set();
+  const busyOps = new Set();
+
+  function runWithBusy(opKey, payload) {
+    if (busyOps.has(opKey)) return;
+    busyOps.add(opKey);
+    updateBusyButtons();
+    vscode.postMessage({ ...payload, opKey });
+  }
+
+  function updateBusyButtons() {
+    const setBtn = (el, opKey, idleText, busyText) => {
+      if (!el) return;
+      const busy = busyOps.has(opKey);
+      el.disabled = busy;
+      if (busy) el.textContent = busyText;
+      else if (idleText !== null) el.textContent = idleText;
+    };
+    setBtn(inlinePull, 'pull', null, '⏳ 拉取中...');
+    setBtn(inlinePush, 'pushCurrent', null, '⏳ 推送中...');
+    setBtn(inlineSync, 'syncCurrent', '↻ 同步', '⏳ 同步中...');
+    setBtn(document.getElementById('btnFetchSubrepos'), 'fetchSubrepos', '↻ 检查', '⏳ 检查中...');
+    setBtn(document.getElementById('btnPushAllSubrepos'), 'pushAllSubrepos', '⬆ 同步全部', '⏳ 同步中...');
+    renderSubrepos();
+  }
 
   let checkedSet = new Set();
   let collapsedDirs = new Set();
@@ -1808,13 +1835,13 @@ export class MainViewProvider implements vscode.WebviewViewProvider {
     setActiveTab('subrepos');
   });
   document.getElementById('btnFetchSubrepos').addEventListener('click', () => {
-    vscode.postMessage({ type: 'fetchSubrepos' });
+    runWithBusy('fetchSubrepos', { type: 'fetchSubrepos' });
   });
   document.getElementById('btnAddSubrepo').addEventListener('click', () => {
     vscode.postMessage({ type: 'addSubrepoMapping' });
   });
   document.getElementById('btnPushAllSubrepos').addEventListener('click', () => {
-    vscode.postMessage({ type: 'pushAllSubrepos' });
+    runWithBusy('pushAllSubrepos', { type: 'pushAllSubrepos' });
   });
   repoSelect.addEventListener('change', () => {
     if (repoSelect.value) {
@@ -1863,9 +1890,9 @@ export class MainViewProvider implements vscode.WebviewViewProvider {
     syncMenu.classList.remove('open');
     vscode.postMessage({ type: 'syncCurrent' });
   });
-  inlinePull.addEventListener('click', () => vscode.postMessage({ type: 'pull' }));
-  inlinePush.addEventListener('click', () => vscode.postMessage({ type: 'pushCurrent' }));
-  inlineSync.addEventListener('click', () => vscode.postMessage({ type: 'syncCurrent' }));
+  inlinePull.addEventListener('click', () => runWithBusy('pull', { type: 'pull' }));
+  inlinePush.addEventListener('click', () => runWithBusy('pushCurrent', { type: 'pushCurrent' }));
+  inlineSync.addEventListener('click', () => runWithBusy('syncCurrent', { type: 'syncCurrent' }));
 
   function updateResponsiveSyncBar() {
     const hasRepoPicker = repoSelect.style.display !== 'none';
@@ -1984,6 +2011,11 @@ export class MainViewProvider implements vscode.WebviewViewProvider {
           activeEl.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
         }
       }
+      return;
+    }
+    if (msg.type === 'opDone') {
+      if (msg.opKey) busyOps.delete(msg.opKey);
+      updateBusyButtons();
       return;
     }
     if (msg.type === 'subrepos') {
@@ -2670,19 +2702,25 @@ export class MainViewProvider implements vscode.WebviewViewProvider {
       const actions = document.createElement('div');
       actions.className = 'subrepo-actions';
 
+      const pullKey = 'pull:' + sr.remote;
+      const pushKey = 'push:' + sr.remote;
+      const isPulling = busyOps.has(pullKey);
+      const isPushing = busyOps.has(pushKey);
+
       const btnPull = document.createElement('button');
       btnPull.className = (sr.state === 'behind' || sr.state === 'diverged') ? 'btn-primary' : 'btn-secondary';
-      btnPull.textContent = '⬇ 拉取合并';
-      btnPull.disabled = sr.state === 'remote-missing';
+      btnPull.textContent = isPulling ? '⏳ 拉取中...' : '⬇ 拉取合并';
+      btnPull.disabled = sr.state === 'remote-missing' || isPulling || isPushing;
       btnPull.addEventListener('click', () => {
-        vscode.postMessage({ type: 'pullSubrepo', remote: sr.remote, prefix: sr.prefix });
+        runWithBusy(pullKey, { type: 'pullSubrepo', remote: sr.remote, prefix: sr.prefix });
       });
 
       const btnPush = document.createElement('button');
       btnPush.className = (sr.state === 'ahead' || sr.state === 'remote-missing') ? 'btn-primary' : 'btn-secondary';
-      btnPush.textContent = '⬆ 推送子仓';
+      btnPush.textContent = isPushing ? '⏳ 推送中...' : '⬆ 推送子仓';
+      btnPush.disabled = isPulling || isPushing;
       btnPush.addEventListener('click', () => {
-        vscode.postMessage({ type: 'pushSubrepo', remote: sr.remote, prefix: sr.prefix });
+        runWithBusy(pushKey, { type: 'pushSubrepo', remote: sr.remote, prefix: sr.prefix });
       });
 
       const spacer = document.createElement('span');

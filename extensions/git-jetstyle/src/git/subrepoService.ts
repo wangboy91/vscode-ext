@@ -525,6 +525,7 @@ export class SubrepoService {
       ).trim();
 
       await this.runGit(['push', remote, `${newCommit}:refs/heads/${branch}`]);
+      await this.runGit(['update-ref', `refs/remotes/${remote}/${branch}`, newCommit]);
       return `已同步推送 ${prefix} → ${remote}/${branch} (${newCommit.slice(0, 7)})`;
     }
 
@@ -538,6 +539,7 @@ export class SubrepoService {
       ])
     ).trim();
     await this.runGit(['push', remote, `${initialCommit}:refs/heads/${branch}`]);
+    await this.runGit(['update-ref', `refs/remotes/${remote}/${branch}`, initialCommit]);
     return `已在 ${remote} 创建并推送分支 ${branch} (${initialCommit.slice(0, 7)})`;
   }
 }

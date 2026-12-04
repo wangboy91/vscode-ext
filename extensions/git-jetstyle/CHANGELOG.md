@@ -2,6 +2,12 @@
 
 All notable changes to **Git-JetStyle** will be documented in this file.
 
+## [0.2.28] - 2026-12-04
+
+### Fixed & Improved
+- **修复推送子仓后状态不自动变「已一致」的 Bug**：`pushSubrepo` 推送成功后立即执行 `git update-ref refs/remotes/<remote>/<branch> <commit>` 更新本地远程追踪引用，状态毫秒级自动刷新为 `✓ 已一致`，无需再手动点检查。
+- **所有操作按钮增加即时运行中反馈（`⏳ 推送中...` / `⏳ 拉取中...` / `⏳ 同步中...`）**：点击「拉取 / 推送 / 同步 / 拉取合并 / 推送子仓 / 同步全部 / 检查」时按钮立即显示运行态并防重复点击，执行完成后自动恢复并刷新状态。
+
 ## [0.2.27] - 2026-12-04
 
 ### Improved
