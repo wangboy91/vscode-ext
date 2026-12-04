@@ -19,8 +19,6 @@ export class MergePanel {
       { enableScripts: true, retainContextWhenHidden: true }
     );
 
-    this.panel.webview.html = this.getHtml();
-
     this.panel.onDidDispose(() => {
       MergePanel.panels.delete(this.filePath);
     });
@@ -28,6 +26,7 @@ export class MergePanel {
     this.panel.webview.onDidReceiveMessage(async (msg) => {
       const git = this.getGitService();
       if (!git) {
+        this.panel.webview.postMessage({ type: 'error', message: '未找到 Git 仓库实例' });
         return;
       }
 
@@ -89,8 +88,12 @@ export class MergePanel {
       } catch (err: unknown) {
         const message = err instanceof Error ? err.message : String(err);
         vscode.window.showErrorMessage(`Git-JetStyle 三方合并: ${message}`);
+        this.panel.webview.postMessage({ type: 'error', message });
       }
     });
+
+    // Set HTML strictly AFTER message listener is attached to avoid missing 'ready'
+    this.panel.webview.html = this.getHtml();
   }
 
   static async open(
@@ -573,8 +576,19 @@ export class MergePanel {
     });
   });
 
+  window.addEventListener('error', (e) => {
+    statusBadge.className = 'badge badge-warn';
+    statusBadge.textContent = '渲染异常: ' + (e.message || '未知错误');
+  });
+
   window.addEventListener('message', (event) => {
     const msg = event.data;
+    if (msg.type === 'error') {
+      statusBadge.className = 'badge badge-warn';
+      statusBadge.textContent = '加载失败';
+      resultInner.innerHTML = '<div style="padding:24px;color:#f48771;font-family:var(--vscode-font-family);">加载冲突内容失败：' + escapeHtml(msg.message || '') + '</div>';
+      return;
+    }
     if (msg.type === 'init') {
       fileTitle.textContent = msg.filePath;
       fileTitle.title = msg.filePath;

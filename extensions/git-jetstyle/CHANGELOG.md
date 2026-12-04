@@ -2,6 +2,11 @@
 
 All notable changes to **Git-JetStyle** will be documented in this file.
 
+## [0.2.23] - 2026-12-04
+
+### Fixed
+- 修复三方合并器（`MergePanel`）打开时因 `webview.html` 早于 `onDidReceiveMessage` 绑定导致的竞态丢失 `ready` 消息、偶发停留在「加载中...」的问题，并补齐异常回显保护。
+
 ## [0.2.22] - 2026-12-04
 
 ### Fixed
