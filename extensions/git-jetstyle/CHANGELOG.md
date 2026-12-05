@@ -2,6 +2,13 @@
 
 All notable changes to **Git-JetStyle** will be documented in this file.
 
+## [0.2.37] - 2026-12-05
+
+### Improved
+- **文档与截图优化**：
+  - 将中英文说明拆分为完全独立的 [README.md](README.md)（纯英文）与 [README.zh-CN.md](README.zh-CN.md)（纯中文），顶部一键切换整篇文档，不再中英混排；
+  - 正式收录精裁后的界面预览截图并打包发布至 `v0.2.37`。
+
 ## [0.2.36] - 2026-12-05
 
 ### Improved
