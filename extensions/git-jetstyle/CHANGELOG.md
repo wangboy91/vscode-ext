@@ -2,6 +2,15 @@
 
 All notable changes to **Git-JetStyle** will be documented in this file.
 
+## [0.2.33] - 2026-12-05
+
+### Improved
+- **低能耗全自动监听刷新机制（对齐 VS Code 自带代码管理体验）**：
+  - **噪音路径 O(1) 过滤**：复用 VS Code 原生文件监听，内存级直接忽略 `.git/`、`node_modules/`、`.cache/`、`__pycache__/`、`.venv/`、`dist/`、`*.log`、`*.tmp`、`*.sqlite*` 等高频噪音写入，不触发无效 Git 命令。
+  - **`.git` 元数据精准监听**：盯住 `.git/{HEAD,index,MERGE_HEAD,REBASE_HEAD,CHERRY_PICK_HEAD}`，终端执行 `git add / commit / checkout / merge` 秒级自动同步。
+  - **可见性省电策略**：面板展开时 1 秒防抖轻量刷新（仅更新提交列表，绝不拖带分支/多仓/历史）；面板隐藏时降频至 5 秒更新角标（关闭角标时零后台耗时），切回侧边栏（`onDidChangeVisibility`）瞬间自动补刷。
+  - **结果指纹去重 + 并发合流**：`git status` 结果无变化时零 Webview 通信、零 DOM 重绘，彻底告别手动点刷新。
+
 ## [0.2.32] - 2026-12-04
 
 ### Improved

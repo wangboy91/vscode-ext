@@ -36,6 +36,10 @@ export class MainViewProvider implements vscode.WebviewViewProvider {
   private cachedSubrepos: SubrepoStatus[] = [];
   private refreshInFlight = false;
   private refreshQueued = false;
+  private commitRefreshInFlight = false;
+  private commitRefreshQueued = false;
+  private commitDirty = false;
+  private lastCommitFingerprint = '';
   private subrepoInFlight = false;
   private subrepoQueued = false;
   private lastSubrepoFetchTime = 0;
@@ -53,6 +57,13 @@ export class MainViewProvider implements vscode.WebviewViewProvider {
     this.view = webviewView;
     webviewView.webview.options = { enableScripts: true };
     webviewView.webview.html = this.getHtml();
+
+    webviewView.onDidChangeVisibility(() => {
+      if (webviewView.visible) {
+        this.commitDirty = false;
+        void this.refreshCommitOnly(false);
+      }
+    });
 
     webviewView.webview.onDidReceiveMessage(async (msg) => {
       const git = this.getGitService();
@@ -829,42 +840,80 @@ export class MainViewProvider implements vscode.WebviewViewProvider {
     return this.context.globalState.get<string[]>(FAVORITES_KEY, []);
   }
 
-  async refreshCommitOnly(): Promise<void> {
+  isVisible(): boolean {
+    return Boolean(this.view?.visible);
+  }
+
+  markCommitDirty(): void {
+    this.commitDirty = true;
+  }
+
+  private computeCommitFingerprint(
+    branch: string,
+    aheadBehind: { ahead: number; behind: number },
+    files: Array<{ path: string; status: string; indexStatus: string; workTreeStatus: string; originalPath?: string }>
+  ): string {
+    return `${branch}|${aheadBehind.ahead}|${aheadBehind.behind}|${files
+      .map((f) => `${f.path}:${f.status}:${f.indexStatus}${f.workTreeStatus}:${f.originalPath || ''}`)
+      .join(';')}`;
+  }
+
+  async refreshCommitOnly(force = false): Promise<void> {
     if (!this.view) {
       return;
     }
-    const { activeRepoPath } = this.getReposState();
-    const git = this.getGitService(activeRepoPath);
-    if (!git || !(await git.isGitRepo())) {
+    if (this.commitRefreshInFlight) {
+      this.commitRefreshQueued = true;
       return;
     }
-    const showBadge = vscode.workspace.getConfiguration('gitJetStyle').get<boolean>('showActivityBarBadge', true);
-    const [files, branch, aheadBehind] = await Promise.all([
-      git.getStatus(),
-      git.getCurrentBranch(),
-      git.getAheadBehind()
-    ]);
-    this.cachedBranch = branch;
-    this.cachedCommitFiles = files
-      .filter((f) => f.status !== 'conflicted')
-      .map((f) => ({
-        path: f.path,
-        oldPath: f.originalPath,
-        status:
-          f.status === 'added' || f.status === 'untracked'
-            ? 'A'
-            : f.status === 'deleted'
-              ? 'D'
-              : f.status === 'renamed'
-                ? 'R'
-                : 'M'
-      }));
-    const badgeCount = showBadge ? files.length : 0;
-    this.view.badge =
-      badgeCount > 0
-        ? { value: badgeCount, tooltip: `${badgeCount} 个未提交的更改` }
-        : { value: 0, tooltip: '' };
-    this.view.webview.postMessage({ type: 'commitFilesUpdate', files, branch, aheadBehind });
+    this.commitRefreshInFlight = true;
+    this.commitDirty = false;
+    try {
+      const { activeRepoPath } = this.getReposState();
+      const git = this.getGitService(activeRepoPath);
+      if (!git || !(await git.isGitRepo())) {
+        return;
+      }
+      const showBadge = vscode.workspace.getConfiguration('gitJetStyle').get<boolean>('showActivityBarBadge', true);
+      const [files, branch, aheadBehind] = await Promise.all([
+        git.getStatus(),
+        git.getCurrentBranch(),
+        git.getAheadBehind()
+      ]);
+      this.cachedBranch = branch;
+      this.cachedCommitFiles = files
+        .filter((f) => f.status !== 'conflicted')
+        .map((f) => ({
+          path: f.path,
+          oldPath: f.originalPath,
+          status:
+            f.status === 'added' || f.status === 'untracked'
+              ? 'A'
+              : f.status === 'deleted'
+                ? 'D'
+                : f.status === 'renamed'
+                  ? 'R'
+                  : 'M'
+        }));
+      const badgeCount = showBadge ? files.length : 0;
+      this.view.badge =
+        badgeCount > 0
+          ? { value: badgeCount, tooltip: `${badgeCount} 个未提交的更改` }
+          : { value: 0, tooltip: '' };
+
+      const fingerprint = this.computeCommitFingerprint(branch, aheadBehind, files);
+      if (!force && fingerprint === this.lastCommitFingerprint) {
+        return;
+      }
+      this.lastCommitFingerprint = fingerprint;
+      this.view.webview.postMessage({ type: 'commitFilesUpdate', files, branch, aheadBehind });
+    } finally {
+      this.commitRefreshInFlight = false;
+      if (this.commitRefreshQueued) {
+        this.commitRefreshQueued = false;
+        void this.refreshCommitOnly(false);
+      }
+    }
   }
 
   async refreshBranchesOnly(): Promise<void> {
@@ -1046,6 +1095,8 @@ export class MainViewProvider implements vscode.WebviewViewProvider {
         badgeCount > 0
           ? { value: badgeCount, tooltip: `${badgeCount} 个未提交的更改` }
           : { value: 0, tooltip: '' };
+      this.lastCommitFingerprint = this.computeCommitFingerprint(branch, aheadBehind, files);
+      this.commitDirty = false;
 
       // Send Phase 1 immediately so Commit list & badge update in <150ms!
       this.view.webview.postMessage({
