@@ -16,9 +16,11 @@ export interface IndependentRepoSummary extends DiscoveredRepo {
 
 export interface MainViewCallbacks {
   onOpenFileDiff: (filePath: string) => void;
+  onOpenFileDiffWithRef: (targetRef: string, filePath: string) => void;
   onSelectDiffSessionFile: (index: number) => void;
   onOpenThreeWayMerge: (filePath: string) => void;
   onOpenHistory: () => void;
+  onShowFileHistory: (filePath: string) => void;
   onCompareWithCurrent: (branchName: string) => void;
   onCompareWithWorkingTree: (branchName: string) => void;
   onAfterGitChange: () => void;
@@ -272,6 +274,61 @@ export class MainViewProvider implements vscode.WebviewViewProvider {
             const absPath = path.join(activeRepoPath, ...String(msg.path).split('/'));
             await vscode.env.clipboard.writeText(absPath);
             vscode.window.setStatusBarMessage(`已复制绝对路径: ${absPath}`, 2200);
+            break;
+          }
+          case 'compareFileWithBranch': {
+            if (!msg.path) {
+              return;
+            }
+            const [branches, tags] = await Promise.all([git!.getBranches(), git!.getTags()]);
+            const items: vscode.QuickPickItem[] = [
+              ...branches.map((b) => ({
+                label: b.name,
+                description: b.isCurrent ? '(当前分支)' : (b.isRemote ? '远程分支' : '本地分支'),
+                detail: b.subject || b.commitDate
+              })),
+              ...tags.map((t) => ({
+                label: t,
+                description: '标签 (Tag)'
+              }))
+            ];
+            const fileName = String(msg.path).split('/').pop() || String(msg.path);
+            const picked = await vscode.window.showQuickPick(items, {
+              placeHolder: `选择要与 '${fileName}' 比较的分支或标签`
+            });
+            if (picked) {
+              this.callbacks.onOpenFileDiffWithRef(picked.label, String(msg.path));
+            }
+            break;
+          }
+          case 'showFileHistory': {
+            if (!msg.path) {
+              return;
+            }
+            this.callbacks.onShowFileHistory(String(msg.path));
+            break;
+          }
+          case 'deleteFile': {
+            const { activeRepoPath } = this.getReposState();
+            if (!activeRepoPath || !msg.path) {
+              return;
+            }
+            const absPath = path.join(activeRepoPath, ...String(msg.path).split('/'));
+            if (!fs.existsSync(absPath)) {
+              vscode.window.showInformationMessage(`文件不存在：${msg.path}`);
+              return;
+            }
+            const confirm = await vscode.window.showWarningMessage(
+              `确定要从磁盘永久删除文件 '${msg.path}' 吗？`,
+              { modal: true },
+              '确定删除'
+            );
+            if (confirm === '确定删除') {
+              await fs.promises.rm(absPath, { force: true });
+              vscode.window.showInformationMessage(`已删除文件: ${msg.path}`);
+              await this.refresh();
+              this.callbacks.onAfterGitChange();
+            }
             break;
           }
           case 'getLastCommitMessage': {
@@ -2880,18 +2937,23 @@ export class MainViewProvider implements vscode.WebviewViewProvider {
     };
 
     if (!opts.isDir) {
-      addItem('打开文件', () => vscode.postMessage({ type: 'openFile', path: opts.path }), { disabled: !!opts.isDeleted });
+      addItem('打开文件 (跳转到源)', () => vscode.postMessage({ type: 'openFile', path: opts.path }), { disabled: !!opts.isDeleted });
       if (opts.isConflicted) {
         addItem('打开三方合并', () => vscode.postMessage({ type: 'openMerge', path: opts.path }), { cls: 'highlight' });
       } else if (typeof opts.diffIndex === 'number') {
-        addItem('查看差异 (Diff)', () => {
+        addItem('显示差异 (Diff)', () => {
           diffSession.activeIndex = opts.diffIndex;
           renderDiffSession();
           vscode.postMessage({ type: 'selectDiffSessionFile', index: opts.diffIndex });
         }, { cls: 'highlight' });
       } else {
-        addItem('查看差异 (Diff)', () => vscode.postMessage({ type: 'openDiff', path: opts.path }), { cls: 'highlight' });
+        addItem('显示差异 (Diff)', () => vscode.postMessage({ type: 'openDiff', path: opts.path }), { cls: 'highlight' });
       }
+      addItem('与分支或标签比较...', () => vscode.postMessage({ type: 'compareFileWithBranch', path: opts.path }));
+      addItem('显示历史记录', () => vscode.postMessage({ type: 'showFileHistory', path: opts.path }));
+      addDivider();
+    } else {
+      addItem('显示此目录历史记录', () => vscode.postMessage({ type: 'showFileHistory', path: opts.path }));
       addDivider();
     }
 
@@ -2912,6 +2974,11 @@ export class MainViewProvider implements vscode.WebviewViewProvider {
         addItem('回滚此文件更改...', () => {
           vscode.postMessage({ type: 'revert', files: [opts.path] });
         }, { cls: 'danger' });
+        if (!opts.isDeleted) {
+          addItem('删除文件...', () => {
+            vscode.postMessage({ type: 'deleteFile', path: opts.path });
+          }, { cls: 'danger' });
+        }
       }
     }
 

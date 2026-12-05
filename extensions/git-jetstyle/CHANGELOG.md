@@ -2,6 +2,17 @@
 
 All notable changes to **Git-JetStyle** will be documented in this file.
 
+## [0.2.35] - 2026-12-05
+
+### Added
+- **JetBrains 风格文件/目录右键菜单增强**：
+  - 新增 **与分支或标签比较...**（QuickPick 一键选择任意本地分支、远程分支或 Tag，直接打开并排 Diff 并支持 `<<` 合入）；
+  - 新增 **显示历史记录 / 显示此目录历史记录**（直接打开 Git 历史日志并按该文件/目录筛选，顶部带可清除的 `📄 路径 ×` 标签）；
+  - 新增 **删除文件...**（带弹窗二次确认，方便直接清理未跟踪或废弃文件）。
+- **双语 README（中文 / English）与构建产物归档**：
+  - 升级市场说明文档为中英双语版本；
+  - 所有 `.vsix` 安装包统一输出并归档到 `releases/` 目录，已加入 `.gitignore` 与 `.vscodeignore`。
+
 ## [0.2.34] - 2026-12-05
 
 ### Added

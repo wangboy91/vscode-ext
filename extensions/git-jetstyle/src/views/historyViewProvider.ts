@@ -13,6 +13,7 @@ export class HistoryViewProvider implements vscode.WebviewViewProvider {
   private editorPanel?: vscode.WebviewPanel;
   private currentBranchFilter = '__ALL__';
   private currentQuery = '';
+  private currentFilePath = '';
   private currentLimit = 120;
 
   constructor(
@@ -25,6 +26,14 @@ export class HistoryViewProvider implements vscode.WebviewViewProvider {
     webviewView.webview.options = { enableScripts: true };
     webviewView.webview.html = this.getHtml(false);
     this.bindMessages(webviewView.webview);
+  }
+
+  async openFileHistory(filePath: string): Promise<void> {
+    this.currentFilePath = filePath.replace(/\\/g, '/');
+    this.currentBranchFilter = '__ALL__';
+    this.currentQuery = '';
+    this.currentLimit = 120;
+    await this.openInBottomPanel();
   }
 
   async openInBottomPanel(): Promise<void> {
@@ -87,6 +96,11 @@ export class HistoryViewProvider implements vscode.WebviewViewProvider {
             this.currentBranchFilter = msg.branch || '__ALL__';
             this.currentQuery = msg.query || '';
             this.currentLimit = msg.limit || 120;
+            await this.refresh();
+            break;
+          case 'clearFileFilter':
+            this.currentFilePath = '';
+            this.currentLimit = 120;
             await this.refresh();
             break;
           case 'loadMore':
@@ -246,7 +260,8 @@ export class HistoryViewProvider implements vscode.WebviewViewProvider {
       git.getCommitLog({
         branch: this.currentBranchFilter,
         query: this.currentQuery,
-        limit: this.currentLimit
+        limit: this.currentLimit,
+        filePath: this.currentFilePath || undefined
       })
     ]);
 
@@ -258,7 +273,8 @@ export class HistoryViewProvider implements vscode.WebviewViewProvider {
         branches,
         commits,
         branchFilter: this.currentBranchFilter,
-        query: this.currentQuery
+        query: this.currentQuery,
+        filePath: this.currentFilePath
       });
     }
   }
@@ -500,6 +516,30 @@ export class HistoryViewProvider implements vscode.WebviewViewProvider {
     margin: 4px 2px;
     background: var(--vscode-menu-separatorBackground, rgba(128,128,128,0.22));
   }
+  .file-filter-pill {
+    display: none;
+    align-items: center;
+    gap: 5px;
+    max-width: 240px;
+    padding: 2px 7px;
+    border-radius: 10px;
+    background: rgba(53, 116, 240, 0.14);
+    color: var(--vscode-foreground);
+    font-size: 11.5px;
+    flex-shrink: 0;
+  }
+  .file-filter-pill.show { display: inline-flex; }
+  .file-filter-text {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .file-filter-close {
+    cursor: pointer;
+    opacity: 0.75;
+    font-weight: 700;
+  }
+  .file-filter-close:hover { opacity: 1; }
 </style>
 </head>
 <body>
@@ -515,6 +555,7 @@ export class HistoryViewProvider implements vscode.WebviewViewProvider {
   <!-- Center: Commit Graph + Log -->
   <div class="col">
     <div class="bar">
+      <span class="file-filter-pill" id="fileFilterPill"><span class="file-filter-text" id="fileFilterText"></span><span class="file-filter-close" id="fileFilterClose" title="清除路径筛选">×</span></span>
       <input class="search-input" id="logSearch" placeholder="搜索提交消息、哈希或作者 (回车)..." />
       <button class="btn" id="btnRefresh" title="刷新提交历史">↻ 刷新</button>
       ${isEditorTab ? '' : '<button class="btn" id="btnPopout" title="在主编辑区放大查看">↗ 放大</button>'}
@@ -552,6 +593,11 @@ export class HistoryViewProvider implements vscode.WebviewViewProvider {
   const metaCol = document.getElementById('metaCol');
   const ctxMenu = document.getElementById('ctxMenu');
 
+  const fileFilterPill = document.getElementById('fileFilterPill');
+  const fileFilterText = document.getElementById('fileFilterText');
+  const fileFilterClose = document.getElementById('fileFilterClose');
+  fileFilterClose.addEventListener('click', () => vscode.postMessage({ type: 'clearFileFilter' }));
+
   document.getElementById('btnRefresh').addEventListener('click', () => vscode.postMessage({ type: 'refresh' }));
   const btnPopout = document.getElementById('btnPopout');
   if (btnPopout) {
@@ -577,6 +623,14 @@ export class HistoryViewProvider implements vscode.WebviewViewProvider {
       commits = msg.commits || [];
       currentBranch = msg.currentBranch || '';
       branchFilter = msg.branchFilter || '__ALL__';
+      const fp = msg.filePath || '';
+      if (fp) {
+        fileFilterText.textContent = '📄 ' + fp;
+        fileFilterPill.title = '路径历史筛选: ' + fp;
+        fileFilterPill.classList.add('show');
+      } else {
+        fileFilterPill.classList.remove('show');
+      }
       renderBranches();
       renderCommits();
       if (commits.length > 0) {

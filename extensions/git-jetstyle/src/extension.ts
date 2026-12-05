@@ -241,6 +241,9 @@ export function activate(context: vscode.ExtensionContext): void {
       onOpenFileDiff: (filePath) => {
         void openDiffWithRef('HEAD', filePath);
       },
+      onOpenFileDiffWithRef: (targetRef, filePath) => {
+        void openDiffWithRef(targetRef, filePath);
+      },
       onSelectDiffSessionFile: (index) => {
         void DiffPanel.selectFileByIndex(index);
       },
@@ -249,6 +252,9 @@ export function activate(context: vscode.ExtensionContext): void {
       },
       onOpenHistory: () => {
         void historyProvider.openInBottomPanel();
+      },
+      onShowFileHistory: (filePath) => {
+        void historyProvider.openFileHistory(filePath);
       },
       onCompareWithCurrent: (branchName) => {
         const repo = getActiveRepo();

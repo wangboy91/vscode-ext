@@ -419,7 +419,19 @@ export class GitService {
     return this.runGit(['tag', tagName, commitHash]);
   }
 
-  async getCommitLog(options: { branch?: string; query?: string; limit?: number } = {}): Promise<GitLogEntry[]> {
+  async getTags(): Promise<string[]> {
+    try {
+      const out = await this.runGit(['tag', '--sort=-creatordate'], true);
+      return out
+        .split(/\r?\n/)
+        .map((s) => s.trim())
+        .filter(Boolean);
+    } catch {
+      return [];
+    }
+  }
+
+  async getCommitLog(options: { branch?: string; query?: string; limit?: number; filePath?: string } = {}): Promise<GitLogEntry[]> {
     const limit = options.limit || 120;
     const args = [
       'log',
@@ -432,6 +444,10 @@ export class GitService {
       args.push(options.branch);
     } else {
       args.push('--all');
+    }
+
+    if (options.filePath && options.filePath.trim()) {
+      args.push('--', options.filePath.replace(/\\/g, '/'));
     }
 
     const out = await this.runGit(args, true);
