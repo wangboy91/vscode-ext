@@ -59,3 +59,7 @@ Search `Git-JetStyle` in VS Code Settings:
 - `gitJetStyle.showActivityBarBadge`: Show uncommitted change count badge on Activity Bar icon (default: `true`).
 - `gitJetStyle.subrepoPushMode`: Subrepo sync algorithm (`"commit-tree"` | `"subtree"`).
 - `gitJetStyle.subrepoMappings` / `gitJetStyle.ignoredSubrepoRemotes`: Customize or ignore subdirectory remote mappings.
+
+## License
+
+This project is licensed under the [MIT License](https://github.com/wangboy91/vscode-ext/blob/main/extensions/git-jetstyle/LICENSE) — free to use, modify, distribute, and use commercially.

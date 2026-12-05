@@ -59,3 +59,7 @@
 - `gitJetStyle.showActivityBarBadge`：在活动栏图标显示未提交更改数量角标（默认 `true`）。
 - `gitJetStyle.subrepoPushMode`：多仓协同推送模式（`"commit-tree"` | `"subtree"`）。
 - `gitJetStyle.subrepoMappings` / `gitJetStyle.ignoredSubrepoRemotes`：自定义或忽略子仓远程映射。
+
+## 开源协议
+
+本项目基于最宽松的 [MIT License](https://github.com/wangboy91/vscode-ext/blob/main/extensions/git-jetstyle/LICENSE) 开源，允许免费自由使用、修改、分发及商业用途。
