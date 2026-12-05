@@ -1855,6 +1855,49 @@ export class MainViewProvider implements vscode.WebviewViewProvider {
     padding: 4px 10px;
     font-size: 11.5px;
   }
+  .icon-btn.icon-only {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 24px;
+    height: 24px;
+    padding: 0;
+    border-radius: 4px;
+    flex-shrink: 0;
+  }
+  .icon-btn.icon-only svg, .btn-icon-primary svg {
+    width: 15px;
+    height: 15px;
+    display: block;
+  }
+  .btn-icon-primary {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 24px;
+    height: 24px;
+    padding: 0;
+    border: none;
+    border-radius: 4px;
+    background: var(--vscode-button-background, #005fb8);
+    color: var(--vscode-button-foreground, #ffffff);
+    cursor: pointer;
+    flex-shrink: 0;
+  }
+  .btn-icon-primary:hover:not(:disabled) {
+    background: var(--vscode-button-hoverBackground, #0258a8);
+  }
+  .btn-icon-primary:disabled, .icon-btn.icon-only:disabled {
+    opacity: 0.55;
+    cursor: wait;
+  }
+  @keyframes jetSpin {
+    from { transform: rotate(0deg); }
+    to { transform: rotate(360deg); }
+  }
+  .is-spinning svg {
+    animation: jetSpin 0.9s linear infinite;
+  }
 </style>
 </head>
 <body>
@@ -1908,12 +1951,22 @@ export class MainViewProvider implements vscode.WebviewViewProvider {
   <!-- Pane 1: Commit -->
   <div class="pane active" id="paneCommit">
     <div class="toolbar">
-      <button class="icon-btn" id="btnRefresh" title="刷新状态">↻ 刷新</button>
-      <button class="icon-btn" id="btnRevert" title="回滚已勾选的文件">↶ 回滚</button>
+      <button class="icon-btn icon-only" id="btnRefresh" title="刷新状态">
+        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M13.5 8a5.5 5.5 0 1 1-1.4-3.65"/><path d="M13.5 2.5v2.7h-2.7"/></svg>
+      </button>
+      <button class="icon-btn icon-only" id="btnRevert" title="回滚已勾选的文件">
+        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 5.5H10a3.5 3.5 0 1 1 0 7H6"/><path d="M6.8 3 4.2 5.5 6.8 8"/></svg>
+      </button>
       <span class="spacer"></span>
-      <button class="icon-btn active-mode" id="btnModeTree" title="树形视图（自动合并单层路径）">树形</button>
-      <button class="icon-btn" id="btnModeList" title="平铺列表视图">列表</button>
-      <button class="icon-btn" id="btnExpand" title="全部展开/折叠目录">⇅</button>
+      <button class="icon-btn icon-only active-mode" id="btnModeTree" title="树形视图（自动合并单层路径）">
+        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 3.5h4l1 1.3h6v7.7h-11z"/><path d="M5.5 8h5M5.5 10.2h3.5"/></svg>
+      </button>
+      <button class="icon-btn icon-only" id="btnModeList" title="平铺列表视图">
+        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M3 4.2h10M3 8h10M3 11.8h10"/></svg>
+      </button>
+      <button class="icon-btn icon-only" id="btnExpand" title="全部展开 / 折叠目录">
+        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M5 6.2 8 3.2l3 3"/><path d="M5 9.8 8 12.8l3-3"/></svg>
+      </button>
     </div>
 
     <div class="scroll-area" id="treeArea">
@@ -1964,8 +2017,12 @@ export class MainViewProvider implements vscode.WebviewViewProvider {
         <div class="repo-section-bar">
           <span id="indepRepoTitle">独立 Git 仓库</span>
           <span class="spacer"></span>
-          <button class="icon-btn" id="btnPullAllRepos" title="拉取全部独立仓库">⬇ 全部拉取</button>
-          <button class="icon-btn" id="btnSyncAllRepos" title="同步全部独立仓库">↻ 全部同步</button>
+          <button class="icon-btn icon-only" id="btnPullAllRepos" title="拉取全部独立仓库">
+            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M8 2.5v8.2"/><path d="M4.8 7.8 8 11l3.2-3.2"/><path d="M3 13.2h10"/></svg>
+          </button>
+          <button class="icon-btn icon-only" id="btnSyncAllRepos" title="同步全部独立仓库">
+            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M13.5 8a5.5 5.5 0 1 1-1.4-3.65"/><path d="M13.5 2.5v2.7h-2.7"/></svg>
+          </button>
         </div>
         <div id="indepRepoListArea" style="padding-bottom:8px;"></div>
       </div>
@@ -1974,13 +2031,19 @@ export class MainViewProvider implements vscode.WebviewViewProvider {
       <div class="repo-section-bar">
         <span>Subtree 子仓协同</span>
         <span class="spacer"></span>
-        <button class="icon-btn" id="btnFetchSubrepos" title="从所有子仓远程拉取最新状态 (Fetch)">↻ 检查</button>
-        <button class="icon-btn" id="btnAddSubrepo" title="手动添加子目录与远程仓库的关联">＋ 添加</button>
-        <button class="btn-primary" id="btnPushAllSubrepos" style="padding:2px 8px;font-size:11px;" title="安全推送所有本地领先的子仓">⬆ 同步全部</button>
+        <button class="icon-btn icon-only" id="btnFetchSubrepos" title="联网检查所有子仓远端状态 (Fetch)">
+          <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M13.5 8a5.5 5.5 0 1 1-1.4-3.65"/><path d="M13.5 2.5v2.7h-2.7"/></svg>
+        </button>
+        <button class="icon-btn icon-only" id="btnAddSubrepo" title="手动添加子目录与远程仓库的关联">
+          <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M8 3v10M3 8h10"/></svg>
+        </button>
+        <button class="btn-icon-primary" id="btnPushAllSubrepos" title="安全同步推送全部领先的子仓">
+          <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M8 12.5V4.2"/><path d="M4.6 7.4 8 4l3.4 3.4"/><path d="M3 13.5h10"/></svg>
+        </button>
       </div>
       <div class="subrepo-info" id="subrepoInfo">自动识别子目录与远程仓库映射</div>
       <div id="subrepoListArea">
-        <div class="empty">暂无 Subtree 子仓关联，可点击上方「＋ 添加」</div>
+        <div class="empty">暂无 Subtree 子仓关联，可点击上方「＋」图标添加</div>
       </div>
     </div>
   </div>
@@ -1990,9 +2053,15 @@ export class MainViewProvider implements vscode.WebviewViewProvider {
     <div class="repo-section-bar">
       <span id="diffPairLabel" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">差异对比</span>
       <span class="spacer"></span>
-      <button class="icon-btn" id="btnDiffModeTree" title="树形视图">树形</button>
-      <button class="icon-btn" id="btnDiffModeList" title="列表视图">列表</button>
-      <button class="icon-btn" id="btnCloseDiff" title="关闭差异页签">×</button>
+      <button class="icon-btn icon-only" id="btnDiffModeTree" title="树形视图">
+        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 3.5h4l1 1.3h6v7.7h-11z"/><path d="M5.5 8h5M5.5 10.2h3.5"/></svg>
+      </button>
+      <button class="icon-btn icon-only" id="btnDiffModeList" title="列表视图">
+        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M3 4.2h10M3 8h10M3 11.8h10"/></svg>
+      </button>
+      <button class="icon-btn icon-only" id="btnCloseDiff" title="关闭差异页签">
+        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M4 4l8 8M12 4l-8 8"/></svg>
+      </button>
     </div>
     <div class="search-bar">
       <input class="search-input" id="diffSearchInput" placeholder="过滤差异文件..." />
@@ -2038,11 +2107,17 @@ export class MainViewProvider implements vscode.WebviewViewProvider {
       if (busy) el.textContent = busyText;
       else if (idleText !== null) el.textContent = idleText;
     };
+    const setIconBtn = (el, opKey, spin) => {
+      if (!el) return;
+      const busy = busyOps.has(opKey);
+      el.disabled = busy;
+      if (spin) el.classList.toggle('is-spinning', busy);
+    };
     setBtn(inlinePull, 'pull', null, '⏳ 拉取中...');
     setBtn(inlinePush, 'pushCurrent', null, '⏳ 推送中...');
     setBtn(inlineSync, 'syncCurrent', '↻ 同步', '⏳ 同步中...');
-    setBtn(document.getElementById('btnFetchSubrepos'), 'fetchSubrepos', '↻ 检查', '⏳ 检查中...');
-    setBtn(document.getElementById('btnPushAllSubrepos'), 'pushAllSubrepos', '⬆ 同步全部', '⏳ 同步中...');
+    setIconBtn(document.getElementById('btnFetchSubrepos'), 'fetchSubrepos', true);
+    setIconBtn(document.getElementById('btnPushAllSubrepos'), 'pushAllSubrepos', false);
     renderSubrepos();
   }
 

@@ -8,6 +8,20 @@
 
 ---
 
+## Preview · 界面预览
+
+**Branches + Side-by-Side Diff (`<<` One-Click Apply) + 3-Column SVG Git History Log**  
+**分支树右键菜单 + 并排差异对比（`<<` 一键合入）+ 底部三栏 SVG 历史日志**
+
+![Branches, Side-by-Side Diff, and Git History Log](media/screenshots/branches-diff-history.png)
+
+**Commit Tree + JetBrains File Context Menu + Per-File History Filter**  
+**极简提交树 + 文件右键完整菜单（定位/访达/对比分支/文件历史）+ 路径筛选日志**
+
+![Commit Tree, File Context Menu, and File History](media/screenshots/commit-and-history.png)
+
+---
+
 <a id="english"></a>
 ## English
 
