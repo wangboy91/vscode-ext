@@ -1,3 +1,4 @@
+import * as fs from 'fs';
 import * as path from 'path';
 import * as vscode from 'vscode';
 import { DiffFileEntry, GitService } from '../git/gitService';
@@ -215,6 +216,64 @@ export class MainViewProvider implements vscode.WebviewViewProvider {
           case 'openMerge':
             this.callbacks.onOpenThreeWayMerge(msg.path);
             break;
+          case 'openFile': {
+            const { activeRepoPath } = this.getReposState();
+            if (!activeRepoPath || !msg.path) {
+              return;
+            }
+            const absPath = path.join(activeRepoPath, ...String(msg.path).split('/'));
+            if (!fs.existsSync(absPath)) {
+              vscode.window.showInformationMessage(`文件已在本地删除：${msg.path}`);
+              return;
+            }
+            const uri = vscode.Uri.file(absPath);
+            await vscode.window.showTextDocument(uri, { preview: false });
+            break;
+          }
+          case 'revealInExplorer':
+          case 'revealFileInOS': {
+            const { activeRepoPath } = this.getReposState();
+            if (!activeRepoPath || !msg.path) {
+              return;
+            }
+            let targetPath = path.join(activeRepoPath, ...String(msg.path).split('/'));
+            // If file was deleted locally, gracefully fall back to nearest existing parent folder
+            while (!fs.existsSync(targetPath)) {
+              const parent = path.dirname(targetPath);
+              if (parent === targetPath) {
+                break;
+              }
+              targetPath = parent;
+            }
+            if (!fs.existsSync(targetPath)) {
+              vscode.window.showWarningMessage(`无法定位路径：${msg.path}`);
+              return;
+            }
+            const uri = vscode.Uri.file(targetPath);
+            await vscode.commands.executeCommand(
+              msg.type === 'revealInExplorer' ? 'revealInExplorer' : 'revealFileInOS',
+              uri
+            );
+            break;
+          }
+          case 'copyRelativePath': {
+            if (!msg.path) {
+              return;
+            }
+            await vscode.env.clipboard.writeText(String(msg.path));
+            vscode.window.setStatusBarMessage(`已复制相对路径: ${msg.path}`, 2200);
+            break;
+          }
+          case 'copyFullPath': {
+            const { activeRepoPath } = this.getReposState();
+            if (!activeRepoPath || !msg.path) {
+              return;
+            }
+            const absPath = path.join(activeRepoPath, ...String(msg.path).split('/'));
+            await vscode.env.clipboard.writeText(absPath);
+            vscode.window.setStatusBarMessage(`已复制绝对路径: ${absPath}`, 2200);
+            break;
+          }
           case 'getLastCommitMessage': {
             const lastMsg = await git!.getLastCommitMessage();
             this.view?.webview.postMessage({ type: 'lastCommitMessage', message: lastMsg });
@@ -1153,6 +1212,14 @@ export class MainViewProvider implements vscode.WebviewViewProvider {
   }
 
   private getHtml(): string {
+    const isMac = process.platform === 'darwin';
+    const isWin = process.platform === 'win32';
+    const osRevealLabel = isMac
+      ? '在访达 (Finder) 中显示'
+      : isWin
+        ? '在文件资源管理器中显示'
+        : '在文件管理器中显示';
+    const commitShortcutHint = isMac ? '⌘+Enter 提交' : 'Ctrl+Enter 提交';
     return /* html */ `<!DOCTYPE html>
 <html lang="zh-CN">
 <head>
@@ -1807,7 +1874,7 @@ export class MainViewProvider implements vscode.WebviewViewProvider {
           <option value="">历史消息...</option>
         </select>
       </div>
-      <textarea id="commitMsg" placeholder="提交消息 (Ctrl+Enter 提交)"></textarea>
+      <textarea id="commitMsg" placeholder="提交消息 (${commitShortcutHint})"></textarea>
       <div class="btn-row">
         <button class="btn-primary" id="btnCommit">提交</button>
         <button class="btn-secondary" id="btnCommitPush">提交并推送...</button>
@@ -1883,6 +1950,7 @@ export class MainViewProvider implements vscode.WebviewViewProvider {
 
 <script>
   const vscode = acquireVsCodeApi();
+  const OS_REVEAL_LABEL = ${JSON.stringify(osRevealLabel)};
 
   let activeTab = 'commit';
   let fileViewMode = 'tree'; // 'tree' | 'list'
@@ -2451,6 +2519,17 @@ export class MainViewProvider implements vscode.WebviewViewProvider {
         btn.addEventListener('click', () => vscode.postMessage({ type: 'openMerge', path: cf.path }));
         row.appendChild(name);
         row.appendChild(btn);
+        row.addEventListener('contextmenu', (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          openFileContextMenu(e.clientX, e.clientY, {
+            path: cf.path,
+            isDir: false,
+            isDeleted: false,
+            isConflicted: true,
+            allowRevert: false
+          });
+        });
         box.appendChild(row);
       }
       treeArea.appendChild(box);
@@ -2512,6 +2591,17 @@ export class MainViewProvider implements vscode.WebviewViewProvider {
         badge.textContent = statusLetter(file.status);
 
         row.addEventListener('click', () => openCommitFileDiff(file.path));
+        row.addEventListener('contextmenu', (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          openFileContextMenu(e.clientX, e.clientY, {
+            path: file.path,
+            isDir: false,
+            isDeleted: file.status === 'deleted',
+            isConflicted: false,
+            allowRevert: true
+          });
+        });
 
         row.appendChild(chk);
         row.appendChild(label);
@@ -2563,6 +2653,16 @@ export class MainViewProvider implements vscode.WebviewViewProvider {
         else collapsedDirs.add(dir.path);
         renderCommitFiles();
       });
+      row.addEventListener('contextmenu', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        openFileContextMenu(e.clientX, e.clientY, {
+          path: dir.path,
+          isDir: true,
+          filePaths: paths,
+          allowRevert: true
+        });
+      });
 
       row.appendChild(chev);
       row.appendChild(chk);
@@ -2601,6 +2701,17 @@ export class MainViewProvider implements vscode.WebviewViewProvider {
       badge.textContent = statusLetter(file.status);
 
       row.addEventListener('click', () => vscode.postMessage({ type: 'openDiff', path: file.path }));
+      row.addEventListener('contextmenu', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        openFileContextMenu(e.clientX, e.clientY, {
+          path: file.path,
+          isDir: false,
+          isDeleted: file.status === 'deleted',
+          isConflicted: false,
+          allowRevert: true
+        });
+      });
 
       row.appendChild(chk);
       row.appendChild(label);
@@ -2742,6 +2853,74 @@ export class MainViewProvider implements vscode.WebviewViewProvider {
     });
 
     branchListArea.appendChild(row);
+  }
+
+  function openFileContextMenu(x, y, opts) {
+    branchCtxMenu.innerHTML = '';
+
+    const addItem = (label, onClick, itemOpts = {}) => {
+      const item = document.createElement('div');
+      item.className = 'sub-item' + (itemOpts.cls ? ' ' + itemOpts.cls : '') + (itemOpts.disabled ? ' disabled' : '');
+      const textSpan = document.createElement('span');
+      textSpan.textContent = label;
+      item.appendChild(textSpan);
+      if (!itemOpts.disabled) {
+        item.addEventListener('click', (e) => {
+          e.stopPropagation();
+          branchCtxMenu.classList.remove('open');
+          onClick();
+        });
+      }
+      branchCtxMenu.appendChild(item);
+    };
+    const addDivider = () => {
+      const d = document.createElement('div');
+      d.className = 'divider';
+      branchCtxMenu.appendChild(d);
+    };
+
+    if (!opts.isDir) {
+      addItem('打开文件', () => vscode.postMessage({ type: 'openFile', path: opts.path }), { disabled: !!opts.isDeleted });
+      if (opts.isConflicted) {
+        addItem('打开三方合并', () => vscode.postMessage({ type: 'openMerge', path: opts.path }), { cls: 'highlight' });
+      } else if (typeof opts.diffIndex === 'number') {
+        addItem('查看差异 (Diff)', () => {
+          diffSession.activeIndex = opts.diffIndex;
+          renderDiffSession();
+          vscode.postMessage({ type: 'selectDiffSessionFile', index: opts.diffIndex });
+        }, { cls: 'highlight' });
+      } else {
+        addItem('查看差异 (Diff)', () => vscode.postMessage({ type: 'openDiff', path: opts.path }), { cls: 'highlight' });
+      }
+      addDivider();
+    }
+
+    addItem('在资源管理器中定位', () => vscode.postMessage({ type: 'revealInExplorer', path: opts.path }));
+    addItem(OS_REVEAL_LABEL, () => vscode.postMessage({ type: 'revealFileInOS', path: opts.path }));
+
+    addDivider();
+    addItem('复制相对路径', () => vscode.postMessage({ type: 'copyRelativePath', path: opts.path }));
+    addItem('复制绝对路径', () => vscode.postMessage({ type: 'copyFullPath', path: opts.path }));
+
+    if (opts.allowRevert) {
+      addDivider();
+      if (opts.isDir && Array.isArray(opts.filePaths) && opts.filePaths.length > 0) {
+        addItem('回滚此目录下更改 (' + opts.filePaths.length + ')...', () => {
+          vscode.postMessage({ type: 'revert', files: opts.filePaths });
+        }, { cls: 'danger' });
+      } else if (!opts.isDir) {
+        addItem('回滚此文件更改...', () => {
+          vscode.postMessage({ type: 'revert', files: [opts.path] });
+        }, { cls: 'danger' });
+      }
+    }
+
+    branchCtxMenu.classList.add('open');
+    const rect = branchCtxMenu.getBoundingClientRect();
+    const left = Math.max(6, Math.min(x, window.innerWidth - rect.width - 8));
+    const top = Math.max(6, Math.min(y, window.innerHeight - rect.height - 8));
+    branchCtxMenu.style.left = left + 'px';
+    branchCtxMenu.style.top = top + 'px';
   }
 
   function openBranchContextMenu(x, y, branch) {
@@ -3012,6 +3191,17 @@ export class MainViewProvider implements vscode.WebviewViewProvider {
           renderDiffSession();
           vscode.postMessage({ type: 'selectDiffSessionFile', index: f.origIndex });
         });
+        row.addEventListener('contextmenu', (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          openFileContextMenu(e.clientX, e.clientY, {
+            path: f.path,
+            isDir: false,
+            isDeleted: f.status === 'D',
+            diffIndex: f.origIndex,
+            allowRevert: false
+          });
+        });
         diffListArea.appendChild(row);
       }
       return;
@@ -3034,6 +3224,15 @@ export class MainViewProvider implements vscode.WebviewViewProvider {
           else collapsedDiffDirs.add(dir.path);
           renderDiffSession();
         });
+        row.addEventListener('contextmenu', (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          openFileContextMenu(e.clientX, e.clientY, {
+            path: dir.path,
+            isDir: true,
+            allowRevert: false
+          });
+        });
         diffListArea.appendChild(row);
         if (!isCollapsed) renderDiffTreeNode(dir, depth + 1);
       }
@@ -3051,6 +3250,17 @@ export class MainViewProvider implements vscode.WebviewViewProvider {
           diffSession.activeIndex = f.origIndex;
           renderDiffSession();
           vscode.postMessage({ type: 'selectDiffSessionFile', index: f.origIndex });
+        });
+        row.addEventListener('contextmenu', (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          openFileContextMenu(e.clientX, e.clientY, {
+            path: f.path,
+            isDir: false,
+            isDeleted: f.status === 'D',
+            diffIndex: f.origIndex,
+            allowRevert: false
+          });
         });
         diffListArea.appendChild(row);
       }

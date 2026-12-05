@@ -2,6 +2,17 @@
 
 All notable changes to **Git-JetStyle** will be documented in this file.
 
+## [0.2.34] - 2026-12-05
+
+### Added
+- **「提交 / 差异」文件与目录专属右键菜单（跨平台适配 Windows / macOS / Linux）**：
+  - 替换浏览器默认无用的「剪切 / 复制 / 粘贴」菜单；
+  - 右键任意变更文件或目录支持：**打开文件**、**查看差异 (Diff) / 三方合并**、**在资源管理器中定位（VS Code 侧边栏）**、**在文件资源管理器 / 访达 (Finder) 中显示**、**复制相对路径 / 绝对路径**、以及**回滚单文件或整个目录更改**。
+- **macOS 体验适配**：
+  - 系统文件定位自动调用 `revealFileInOS` 并在 macOS 下显示「在访达 (Finder) 中显示」；
+  - 提交框与状态栏快捷键提示在 macOS 下自动显示 `⌘+Enter` / `⌘+⌥+B`；
+  - 低能耗文件监听自动过滤 macOS `.DS_Store` 元数据文件。
+
 ## [0.2.33] - 2026-12-05
 
 ### Improved

@@ -86,7 +86,10 @@ export function activate(context: vscode.ExtensionContext): void {
   // Status bar item (JetBrains-style branch trigger)
   const branchStatusBar = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 100);
   branchStatusBar.command = 'gitJetStyle.openBranchesPopup';
-  branchStatusBar.tooltip = 'Git-JetStyle: 点击切换到分支视图 (Ctrl+Alt+B)';
+  branchStatusBar.tooltip =
+    process.platform === 'darwin'
+      ? 'Git-JetStyle: 点击切换到分支视图 (⌘+⌥+B)'
+      : 'Git-JetStyle: 点击切换到分支视图 (Ctrl+Alt+B)';
   context.subscriptions.push(branchStatusBar);
 
   const updateStatusBar = async () => {
@@ -379,6 +382,9 @@ export function activate(context: vscode.ExtensionContext): void {
   ];
   const isNoisyPath = (fsPath: string): boolean => {
     const lower = fsPath.replace(/\\/g, '/').toLowerCase();
+    if (lower.endsWith('/.ds_store') || lower === '.ds_store') {
+      return true;
+    }
     for (const ext of NOISY_EXTENSIONS) {
       if (lower.endsWith(ext)) {
         return true;
