@@ -1,3 +1,4 @@
+import * as fs from 'fs';
 import * as path from 'path';
 import * as vscode from 'vscode';
 import { DiffFileEntry, GitService } from './git/gitService';
@@ -358,17 +359,12 @@ export function activate(context: vscode.ExtensionContext): void {
     '__pycache__',
     '.venv',
     'venv',
-    'dist',
-    'build',
     '.next',
     '.nuxt',
     '.turbo',
     'coverage',
     '.pytest_cache',
-    '.mypy_cache',
-    'logs',
-    'tmp',
-    'temp'
+    '.mypy_cache'
   ]);
   const NOISY_EXTENSIONS = [
     '.log',
@@ -387,7 +383,9 @@ export function activate(context: vscode.ExtensionContext): void {
     '.pid'
   ];
   const isNoisyPath = (fsPath: string): boolean => {
-    const lower = fsPath.replace(/\\/g, '/').toLowerCase();
+    const repoRoot = getActiveRepo()?.path;
+    const rel = repoRoot ? path.relative(repoRoot, fsPath) : fsPath;
+    const lower = rel.replace(/\\/g, '/').toLowerCase();
     if (lower.endsWith('/.ds_store') || lower === '.ds_store') {
       return true;
     }
@@ -407,32 +405,68 @@ export function activate(context: vscode.ExtensionContext): void {
 
   let lightRefreshTimer: NodeJS.Timeout | undefined;
   let scheduledFireAt = 0;
-  const scheduleLightCommitRefresh = (visibleDelayMs = 1000, hiddenDelayMs = 5000, runWhenHiddenWithoutBadge = false) => {
+  let firstQueuedAt = 0;
+  let pendingHistoryRefresh = false;
+
+  const flushLightRefresh = () => {
+    lightRefreshTimer = undefined;
+    scheduledFireAt = 0;
+    firstQueuedAt = 0;
+    const refreshHist = pendingHistoryRefresh && historyProvider.isVisible();
+    pendingHistoryRefresh = false;
+    const tasks: Promise<unknown>[] = [updateStatusBar(), mainProvider.refreshCommitOnly(false)];
+    if (refreshHist) {
+      tasks.push(historyProvider.refresh());
+    }
+    void Promise.all(tasks);
+  };
+
+  const scheduleLightCommitRefresh = (
+    visibleDelayMs = 800,
+    hiddenDelayMs = 4000,
+    runWhenHiddenWithoutBadge = false,
+    alsoRefreshHistory = false
+  ) => {
+    if (alsoRefreshHistory) {
+      pendingHistoryRefresh = true;
+    }
     const visible = mainProvider.isVisible();
     if (!visible) {
       mainProvider.markCommitDirty();
       const showBadge = vscode.workspace
         .getConfiguration('gitJetStyle')
         .get<boolean>('showActivityBarBadge', true);
-      if (!showBadge && !runWhenHiddenWithoutBadge) {
+      if (!showBadge && !runWhenHiddenWithoutBadge && !(alsoRefreshHistory && historyProvider.isVisible())) {
         return;
       }
     }
-    const delayMs = visible ? visibleDelayMs : hiddenDelayMs;
-    const targetTime = Date.now() + delayMs;
+    const now = Date.now();
+    if (firstQueuedAt === 0) {
+      firstQueuedAt = now;
+    }
+    // Prevent debounce starvation during continuous file writes (max 2s wait when visible)
+    const maxWaitMs = visible ? 2000 : hiddenDelayMs;
+    const elapsed = now - firstQueuedAt;
+    const baseDelay = visible ? visibleDelayMs : hiddenDelayMs;
+    const effectiveDelay = Math.max(0, Math.min(baseDelay, maxWaitMs - elapsed));
+
+    if (effectiveDelay === 0) {
+      if (lightRefreshTimer) {
+        clearTimeout(lightRefreshTimer);
+      }
+      flushLightRefresh();
+      return;
+    }
+
+    const targetTime = now + effectiveDelay;
     if (lightRefreshTimer) {
-      // Keep an earlier timer if one is already due sooner; otherwise reset debounce window
       if (scheduledFireAt > 0 && scheduledFireAt < targetTime && !visible) {
         return;
       }
       clearTimeout(lightRefreshTimer);
     }
     scheduledFireAt = targetTime;
-    lightRefreshTimer = setTimeout(() => {
-      lightRefreshTimer = undefined;
-      scheduledFireAt = 0;
-      void Promise.all([updateStatusBar(), mainProvider.refreshCommitOnly(false)]);
-    }, delayMs);
+    lightRefreshTimer = setTimeout(flushLightRefresh, effectiveDelay);
   };
   context.subscriptions.push({
     dispose: () => {
@@ -449,24 +483,65 @@ export function activate(context: vscode.ExtensionContext): void {
     if (uri.scheme !== 'file' || isNoisyPath(uri.fsPath)) {
       return;
     }
-    scheduleLightCommitRefresh(1000, 5000, false);
+    scheduleLightCommitRefresh(800, 4000, false, false);
   };
   workspaceWatcher.onDidChange(onWorkspaceFileEvent);
   workspaceWatcher.onDidCreate(onWorkspaceFileEvent);
   workspaceWatcher.onDidDelete(onWorkspaceFileEvent);
+  context.subscriptions.push(workspaceWatcher);
 
-  // Targeted .git metadata watcher (instant sync on terminal git add/commit/checkout/merge/rebase)
-  const gitMetaWatcher = vscode.workspace.createFileSystemWatcher(
-    '**/.git/{HEAD,index,MERGE_HEAD,REBASE_HEAD,CHERRY_PICK_HEAD}'
-  );
-  const onGitMetaEvent = () => {
-    scheduleLightCommitRefresh(350, 1500, true);
+  // Direct Node fs.watch on <repo>/.git (bypasses VS Code's default files.watcherExclude for .git!)
+  const gitDirWatchers = new Map<string, fs.FSWatcher>();
+  const GIT_META_FILES = new Set(['head', 'index', 'merge_head', 'rebase_head', 'cherry_pick_head', 'packed-refs']);
+  const syncGitDirWatchers = () => {
+    const activePaths = new Set(discoveredRepos.map((r) => r.path));
+    for (const [rp, watcher] of gitDirWatchers.entries()) {
+      if (!activePaths.has(rp)) {
+        try {
+          watcher.close();
+        } catch {
+          // ignore
+        }
+        gitDirWatchers.delete(rp);
+      }
+    }
+    for (const repo of discoveredRepos) {
+      if (gitDirWatchers.has(repo.path)) {
+        continue;
+      }
+      const gitDir = path.join(repo.path, '.git');
+      try {
+        if (!fs.existsSync(gitDir) || !fs.statSync(gitDir).isDirectory()) {
+          continue;
+        }
+        const watcher = fs.watch(gitDir, (_eventType, filename) => {
+          const name = filename ? String(filename).toLowerCase() : '';
+          if (!name || GIT_META_FILES.has(name)) {
+            const isRefChange = !name || name === 'head' || name === 'packed-refs' || name.endsWith('_head');
+            scheduleLightCommitRefresh(300, 1500, true, isRefChange);
+          }
+        });
+        watcher.on('error', () => {
+          // ignore watcher errors on deleted/moved repos
+        });
+        gitDirWatchers.set(repo.path, watcher);
+      } catch {
+        // ignore if .git is a gitfile or inaccessible
+      }
+    }
   };
-  gitMetaWatcher.onDidChange(onGitMetaEvent);
-  gitMetaWatcher.onDidCreate(onGitMetaEvent);
-  gitMetaWatcher.onDidDelete(onGitMetaEvent);
-
-  context.subscriptions.push(workspaceWatcher, gitMetaWatcher);
+  context.subscriptions.push({
+    dispose: () => {
+      for (const watcher of gitDirWatchers.values()) {
+        try {
+          watcher.close();
+        } catch {
+          // ignore
+        }
+      }
+      gitDirWatchers.clear();
+    }
+  });
 
   // Subscribe to VS Code's built-in `vscode.git` extension events
   const bindBuiltInGitEvents = async () => {
@@ -523,6 +598,8 @@ export function activate(context: vscode.ExtensionContext): void {
       }
     }),
     vscode.workspace.onDidChangeWorkspaceFolders(() => {
+      rescanRepos();
+      syncGitDirWatchers();
       void refreshAll();
     }),
     vscode.workspace.onDidChangeConfiguration((e) => {
@@ -533,6 +610,7 @@ export function activate(context: vscode.ExtensionContext): void {
   );
 
   rescanRepos();
+  syncGitDirWatchers();
   void updateStatusBar();
 }
 

@@ -2,6 +2,14 @@
 
 All notable changes to **Git-JetStyle** will be documented in this file.
 
+## [0.2.38] - 2026-12-06
+
+### Fixed
+- **修复低能耗自动监听偶发不刷新的 3 个根因**：
+  - **修复 `.git` 元数据监听被 VS Code 默认排除**：`createFileSystemWatcher('**/.git/...')` 会被 VS Code 默认的 `files.watcherExclude` 静默忽略；现改为直接用 Node 原生非递归 `fs.watch(<repo>/.git)` 监听 `HEAD / index / packed-refs / MERGE_HEAD / REBASE_HEAD`，终端或外部工具执行任何 Git 操作都能秒级自动感知（零额外轮询开销）；
+  - **修复路径噪音过滤误伤与防抖饥饿**：路径过滤改为仅检查仓库内相对路径，并移除了对 `build / dist / logs / tmp / temp` 等源码目录名的误过滤；同时为防抖器增加 `2s` 最大等待上限（`maxWait`），连续改文件时不会再被无限推迟刷新；
+  - **补齐「Git-JetStyle 历史」面板自动刷新**：切回历史面板（`onDidChangeVisibility`）及 `.git/HEAD` 变更时，自动刷新提交历史列表。
+
 ## [0.2.37] - 2026-12-05
 
 ### Improved

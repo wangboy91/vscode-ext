@@ -25,7 +25,16 @@ export class HistoryViewProvider implements vscode.WebviewViewProvider {
     this.view = webviewView;
     webviewView.webview.options = { enableScripts: true };
     webviewView.webview.html = this.getHtml(false);
+    webviewView.onDidChangeVisibility(() => {
+      if (webviewView.visible) {
+        void this.refresh();
+      }
+    });
     this.bindMessages(webviewView.webview);
+  }
+
+  isVisible(): boolean {
+    return Boolean(this.view?.visible || this.editorPanel?.visible);
   }
 
   async openFileHistory(filePath: string): Promise<void> {
