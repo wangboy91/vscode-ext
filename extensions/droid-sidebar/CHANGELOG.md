@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.2.1
+
+- Reorganized the composer bottom toolbar to match Codex's layout: slash commands, attachments, and autonomy/approval mode on the left; model selector, reasoning effort, and rounded action/send buttons on the right.
+- Widened autonomy/model dropdown widths so labels no longer clip against the caret.
+
 ## 0.2.0
 
 - Added `/` slash command palette in the composer (triggered by typing `/` or clicking the command icon) with keyboard navigation (`↑`/`↓`/`Enter`/`Tab`/`Esc`) and instant search.

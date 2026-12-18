@@ -727,7 +727,7 @@ export const Composer: React.FC<Props> = ({
         />
 
         <div className="composer-toolbar">
-          <div className="composer-controls">
+          <div className="composer-controls-left">
             <button
               type="button"
               className="toolbar-icon-btn"
@@ -758,11 +758,29 @@ export const Composer: React.FC<Props> = ({
               <ImagePlus size={13} />
             </button>
 
+            <label className="toolbar-select-wrap autonomy-select-wrap" title="自主权限 / 审批模式">
+              <Shield size={11} />
+              <select
+                className="toolbar-select autonomy-select"
+                value={settings.autonomyLevel || 'high'}
+                disabled={disabled}
+                onChange={(e) => onUpdateSettings({ autonomyLevel: e.target.value })}
+              >
+                {autonomyOptions.map((lvl) => (
+                  <option key={lvl} value={lvl}>
+                    {AUTONOMY_LABELS[lvl] || lvl}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
+
+          <div className="composer-controls-right">
             {visibleModels.length > 0 && (
-              <label className="toolbar-select-wrap" title="切换模型">
+              <label className="toolbar-select-wrap model-select-wrap" title="切换模型">
                 <Cpu size={11} />
                 <select
-                  className="toolbar-select"
+                  className="toolbar-select model-select"
                   value={settings.modelId || ''}
                   disabled={disabled}
                   onChange={(e) => onUpdateSettings({ modelId: e.target.value })}
@@ -776,27 +794,11 @@ export const Composer: React.FC<Props> = ({
               </label>
             )}
 
-            <label className="toolbar-select-wrap" title="自主权限等级">
-              <Shield size={11} />
-              <select
-                className="toolbar-select"
-                value={settings.autonomyLevel || 'high'}
-                disabled={disabled}
-                onChange={(e) => onUpdateSettings({ autonomyLevel: e.target.value })}
-              >
-                {autonomyOptions.map((lvl) => (
-                  <option key={lvl} value={lvl}>
-                    {AUTONOMY_LABELS[lvl] || lvl}
-                  </option>
-                ))}
-              </select>
-            </label>
-
             {reasoningOptions.length > 1 && (
-              <label className="toolbar-select-wrap" title="推理等级">
+              <label className="toolbar-select-wrap reasoning-select-wrap" title="思考深度 / 推理等级">
                 <Brain size={11} />
                 <select
-                  className="toolbar-select"
+                  className="toolbar-select reasoning-select"
                   value={settings.reasoningEffort || currentModel?.defaultReasoningEffort || 'high'}
                   disabled={disabled}
                   onChange={(e) => onUpdateSettings({ reasoningEffort: e.target.value })}
@@ -809,39 +811,39 @@ export const Composer: React.FC<Props> = ({
                 </select>
               </label>
             )}
-          </div>
 
-          <div className="composer-submit">
-            {isBusy && canSend && (
+            <div className="composer-submit">
+              {isBusy && canSend && (
+                <button
+                  type="button"
+                  className="steer-btn"
+                  onClick={() => handleSubmit(true)}
+                  title="打断当前任务并立即插队执行 (Ctrl+Enter)"
+                >
+                  <Zap size={12} />
+                  <span>插队</span>
+                </button>
+              )}
+              {isBusy && (
+                <button
+                  type="button"
+                  className="stop-btn"
+                  onClick={onInterrupt}
+                  title="停止当前执行"
+                >
+                  <Square size={11} fill="currentColor" />
+                </button>
+              )}
               <button
                 type="button"
-                className="steer-btn"
-                onClick={() => handleSubmit(true)}
-                title="打断当前任务并立即插队执行 (Ctrl+Enter)"
+                className="send-btn"
+                onClick={() => handleSubmit(false)}
+                disabled={!canSend}
+                title={isBusy ? '加入队列等待当前任务完成 (Enter)' : '发送 (Enter)'}
               >
-                <Zap size={12} />
-                <span>插队</span>
+                <ArrowUp size={14} />
               </button>
-            )}
-            {isBusy && (
-              <button
-                type="button"
-                className="stop-btn"
-                onClick={onInterrupt}
-                title="停止当前执行"
-              >
-                <Square size={11} fill="currentColor" />
-              </button>
-            )}
-            <button
-              type="button"
-              className="send-btn"
-              onClick={() => handleSubmit(false)}
-              disabled={!canSend}
-              title={isBusy ? '加入队列等待当前任务完成 (Enter)' : '发送 (Enter)'}
-            >
-              <ArrowUp size={14} />
-            </button>
+            </div>
           </div>
         </div>
       </div>

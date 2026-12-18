@@ -1475,3 +1475,48 @@ body,
   color: var(--vscode-foreground);
   background: var(--droid-bubble-bg);
 }
+
+/* Codex-style Left/Right Composer Toolbar Layout */
+.composer-box {
+  border-radius: 14px;
+  padding: 10px 10px 8px;
+}
+
+.composer-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.composer-controls-left,
+.composer-controls-right {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+
+.composer-controls-right {
+  margin-left: auto;
+  justify-content: flex-end;
+}
+
+.autonomy-select {
+  max-width: 148px;
+}
+
+.model-select {
+  max-width: 128px;
+}
+
+.reasoning-select {
+  max-width: 66px;
+}
+
+.send-btn,
+.stop-btn {
+  border-radius: 999px;
+}
