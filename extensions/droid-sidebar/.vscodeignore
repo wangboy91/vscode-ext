@@ -6,6 +6,7 @@ node_modules/**
 tsconfig.json
 esbuild.mjs
 bun.lock
+releases/**
 *.vsix
 dist/*.map
 **/*.ts
