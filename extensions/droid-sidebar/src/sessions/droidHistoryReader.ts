@@ -380,3 +380,37 @@ export function formatSessionContextForPrompt(
 
   return `[Referenced Session: "${resolvedTitle}" (id: ${sessionId})]\n${kept.join('\n\n')}\n[/Referenced Session]`;
 }
+
+export function deleteLocalDroidSession(sessionId: string): boolean {
+  const root = getFactorySessionsDir();
+  if (!fs.existsSync(root)) return false;
+
+  let removed = false;
+  const targets = [
+    `${sessionId}.jsonl`,
+    `${sessionId}.settings.json`,
+    `${sessionId}.settings.json.bak`,
+  ];
+
+  try {
+    const subdirs = fs.readdirSync(root, { withFileTypes: true });
+    for (const dir of subdirs) {
+      if (!dir.isDirectory()) continue;
+      for (const fileName of targets) {
+        const candidate = path.join(root, dir.name, fileName);
+        if (fs.existsSync(candidate)) {
+          try {
+            fs.unlinkSync(candidate);
+            removed = true;
+          } catch {
+            // ignore locked/unremovable files
+          }
+        }
+      }
+    }
+  } catch {
+    return removed;
+  }
+
+  return removed;
+}

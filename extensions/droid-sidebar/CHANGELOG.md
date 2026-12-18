@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.2.4
+
+- Fixed deleting a session from the history popover not removing it when backed by local `~/.factory/sessions/` files (now deletes `<sessionId>.jsonl` and `.settings.json` so deleted sessions stay removed).
+- Improved `/limits` modal layout (prevents bottom buttons from being clipped) and wired the terminal button to automatically launch `droid` and enter `/limits`.
+
 ## 0.2.3
 
 - Upgraded `/` inspection commands (`/skills`, `/models`, `/mcp`, `/status`, `/cost`, `/cwd`, `/limits`, `/doctor`, `/help`) to render in a dedicated interactive **Command Modal** instead of cluttering the chat timeline.

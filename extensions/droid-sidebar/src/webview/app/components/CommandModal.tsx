@@ -132,11 +132,11 @@ export const CommandModal: React.FC<Props> = ({
                   className="perm-btn perm-allow"
                   onClick={() => {
                     onClose();
-                    onOpenTerminal('droid');
+                    onOpenTerminal('/limits');
                   }}
                 >
                   <Terminal size={13} />
-                  <span>在终端打开 Droid TUI</span>
+                  <span>在终端查看 /limits</span>
                 </button>
                 <button
                   type="button"

@@ -1536,7 +1536,7 @@ body,
 .cmd-modal-card {
   width: 100%;
   max-width: 460px;
-  max-height: 78vh;
+  max-height: 86vh;
   background: var(--vscode-editor-background, #ffffff);
   border: 1px solid var(--droid-border);
   border-radius: 12px;

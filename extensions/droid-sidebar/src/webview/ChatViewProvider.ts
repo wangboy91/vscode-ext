@@ -24,6 +24,7 @@ import {
 } from '../protocol/types';
 import { SessionStore } from '../sessions/sessionStore';
 import {
+  deleteLocalDroidSession,
   formatSessionContextForPrompt,
   listLocalDroidSessions,
   loadLocalDroidSessionTimeline,
@@ -480,6 +481,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
 
       case 'deleteSession': {
         this.store.remove(msg.sessionId);
+        deleteLocalDroidSession(msg.sessionId);
         if (this.sessionId === msg.sessionId) {
           await this.newSession();
         } else {
@@ -1430,7 +1432,12 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
       cwd,
     });
     term.show();
-    if (initialCommand) {
+    if (initialCommand === '/limits') {
+      term.sendText('droid');
+      setTimeout(() => {
+        term.sendText('/limits');
+      }, 2200);
+    } else if (initialCommand) {
       term.sendText(initialCommand);
     } else {
       term.sendText(this.sessionId ? `droid --resume ${this.sessionId}` : 'droid');
