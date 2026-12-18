@@ -1,3 +1,4 @@
+import { execFile } from 'node:child_process';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
@@ -8,6 +9,7 @@ import {
   AskUserQuestion,
   AskUserRequestItem,
   AttachedContext,
+  CommandModalData,
   DroidMcpSummary,
   DroidModelInfo,
   DroidSessionSettings,
@@ -141,12 +143,13 @@ function summarizeTool(name: string, input: Record<string, unknown>): string {
 }
 
 const BUILTIN_SLASH_COMMANDS: SlashCommandItem[] = [
-  { name: 'limits', description: '管理额度使用限制和超额偏好（查看用量并打开额度设置）', group: 'builtin', action: 'run' },
+  { name: 'limits', description: '查看当前额度用量与超额偏好', group: 'builtin', action: 'run' },
   { name: 'status', description: '查看当前会话状态、模型、目录与统计信息', group: 'builtin', action: 'run' },
-  { name: 'skills', description: '查看当前已加载的全部技能列表与路径', group: 'builtin', action: 'run' },
+  { name: 'skills', description: '查看当前已加载的全部技能列表与源码', group: 'builtin', action: 'run' },
   { name: 'mcp', description: '查看已配置的 MCP 服务器连接状态', group: 'builtin', action: 'run' },
-  { name: 'models', description: '查看当前可用模型与支持的推理等级', group: 'builtin', action: 'run' },
+  { name: 'models', description: '查看并一键切换可用模型', group: 'builtin', action: 'run' },
   { name: 'cost', description: '查看当前会话 Token 与 Factory Credits 消耗', group: 'builtin', action: 'run' },
+  { name: 'doctor', description: '运行 droid doctor 诊断连接、配置与认证状态', group: 'builtin', action: 'run' },
   { name: 'compact', description: '手动压缩当前会话上下文以释放窗口', group: 'builtin', action: 'run' },
   { name: 'new', description: '开启一个全新的 Droid 会话', group: 'builtin', action: 'run' },
   { name: 'clear', description: '清空当前对话并开启新会话', group: 'builtin', action: 'run' },
@@ -156,7 +159,7 @@ const BUILTIN_SLASH_COMMANDS: SlashCommandItem[] = [
   { name: 'settings', description: '打开 Droid Sidebar 插件设置', group: 'builtin', action: 'run' },
   { name: 'account', description: '在浏览器中打开 Factory 账户页面', group: 'builtin', action: 'run' },
   { name: 'billing', description: '在浏览器中打开 Factory 账单页面', group: 'builtin', action: 'run' },
-  { name: 'terminal', description: '在 VS Code 终端中启动原生 Droid TUI（用于 /limits 等终端专属界面）', group: 'builtin', action: 'run' },
+  { name: 'terminal', description: '在 VS Code 终端中启动原生 Droid TUI', group: 'builtin', action: 'run' },
   { name: 'help', description: '查看所有可用 / 命令说明', group: 'builtin', action: 'run' },
 ];
 
@@ -414,6 +417,18 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
 
       case 'refreshSlashCommands': {
         await this.refreshSlashCommands();
+        break;
+      }
+
+      case 'openDroidTerminal': {
+        this.openDroidInTerminal(msg.initialCommand);
+        break;
+      }
+
+      case 'openExternalUrl': {
+        if (msg.url) {
+          await vscode.env.openExternal(vscode.Uri.parse(msg.url));
+        }
         break;
       }
 
@@ -1408,15 +1423,71 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
     return true;
   }
 
-  private appendInfoCard(markdown: string): void {
-    this.items.push({
-      kind: 'assistant',
-      id: `cmd-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-      text: markdown,
-      isStreaming: false,
-      createdAt: Date.now(),
+  private openDroidInTerminal(initialCommand?: string): void {
+    const cwd = this.getWorkspaceCwd();
+    const term = vscode.window.createTerminal({
+      name: 'Droid CLI',
+      cwd,
     });
-    this.pushStateNow();
+    term.show();
+    if (initialCommand) {
+      term.sendText(initialCommand);
+    } else {
+      term.sendText(this.sessionId ? `droid --resume ${this.sessionId}` : 'droid');
+    }
+  }
+
+  private runDroidCliCommand(cliArgs: string[], title: string): void {
+    const exe = this.client?.getResolvedExecutable() || 'droid';
+    const cwd = this.getWorkspaceCwd();
+    const displayCmd = `droid ${cliArgs.join(' ')}`;
+
+    this.postMessage({
+      type: 'showModal',
+      payload: {
+        kind: 'cli_output',
+        title,
+        command: displayCmd,
+        loading: true,
+        output: '正在执行 Droid CLI...',
+      },
+    });
+
+    const needsShell = process.platform === 'win32' && /\.(cmd|bat)$/i.test(exe);
+    execFile(
+      exe,
+      cliArgs,
+      {
+        cwd,
+        timeout: 20000,
+        maxBuffer: 1024 * 1024,
+        shell: needsShell,
+        windowsHide: true,
+        env: { ...process.env, FORCE_COLOR: '0', NO_COLOR: '1' },
+      },
+      (err, stdout, stderr) => {
+        const clean = (s: string) =>
+          s.replace(/\x1b\[[0-9;]*[a-zA-Z]/g, '').trim();
+        const combined = [clean(stdout || ''), clean(stderr || '')]
+          .filter(Boolean)
+          .join('\n\n');
+        this.postMessage({
+          type: 'showModal',
+          payload: {
+            kind: 'cli_output',
+            title,
+            command: displayCmd,
+            loading: false,
+            output: combined || (err ? err.message : '(无输出)'),
+            isError: Boolean(err && !stdout),
+          },
+        });
+      }
+    );
+  }
+
+  private showModal(payload: CommandModalData): void {
+    this.postMessage({ type: 'showModal', payload });
   }
 
   private async executeSlashCommand(rawName: string, args?: string): Promise<void> {
@@ -1438,26 +1509,47 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
 
       case 'limits': {
         const tok = this.tokenUsage;
-        const lines = [
-          '### 额度使用限制与超额偏好 (`/limits`)',
-          tok
-            ? `- **当前会话消耗**: 输入 ${tok.inputTokens.toLocaleString()} / 输出 ${tok.outputTokens.toLocaleString()} tokens${tok.factoryCredits !== undefined ? ` · **${tok.factoryCredits.toLocaleString()} Factory Credits**` : ''}`
-            : '- **当前会话消耗**: 0 tokens',
-          '',
-          '> 说明：Droid CLI 的 `stream-jsonrpc` 协议暂未向外部暴露实时额度条接口，已为你打开 Factory 账单与额度管理页面；如需在终端内交互查看，也可运行 `/terminal` 一键唤起原生 Droid TUI。',
-        ];
-        this.appendInfoCard(lines.join('\n'));
-        await vscode.env.openExternal(vscode.Uri.parse('https://app.factory.ai/settings/billing'));
+        this.showModal({
+          kind: 'limits',
+          title: '额度使用限制与超额偏好 (/limits)',
+          rows: [
+            {
+              label: '当前会话输入 Tokens',
+              value: (tok?.inputTokens || 0).toLocaleString(),
+              mono: true,
+            },
+            {
+              label: '当前会话输出 Tokens',
+              value: (tok?.outputTokens || 0).toLocaleString(),
+              mono: true,
+            },
+            {
+              label: '当前会话缓存命中',
+              value: (tok?.cacheReadTokens || 0).toLocaleString(),
+              mono: true,
+            },
+            {
+              label: 'Factory Credits',
+              value:
+                tok?.factoryCredits !== undefined
+                  ? tok.factoryCredits.toLocaleString()
+                  : '0',
+              mono: true,
+            },
+          ],
+          note: 'Droid CLI v1.37 暂未向 stream-jsonrpc 或非交互子命令开放 5h/7d/30d 实时额度条数据。你可以点击下方按钮直接在终端唤起原生 Droid TUI 查看实时进度条，或前往 Factory 账单页管理超额偏好。',
+          billingUrl: 'https://app.factory.ai/settings/billing',
+        });
         return;
       }
 
       case 'terminal': {
-        const term = vscode.window.createTerminal({
-          name: 'Droid CLI',
-          cwd,
-        });
-        term.show();
-        term.sendText(this.sessionId ? `droid --resume ${this.sessionId}` : 'droid');
+        this.openDroidInTerminal();
+        return;
+      }
+
+      case 'doctor': {
+        this.runDroidCliCommand(['doctor'], 'Droid 环境诊断 (droid doctor)');
         return;
       }
 
@@ -1468,32 +1560,20 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
 
       case 'account': {
         await vscode.env.openExternal(vscode.Uri.parse('https://app.factory.ai/settings/account'));
-        this.items.push({
-          kind: 'notice',
-          id: `cmd-account-${Date.now()}`,
-          text: '已在浏览器中打开 Factory 账户页面',
-          tone: 'info',
-          createdAt: Date.now(),
-        });
-        this.pushStateNow();
         return;
       }
 
       case 'billing': {
         await vscode.env.openExternal(vscode.Uri.parse('https://app.factory.ai/settings/billing'));
-        this.items.push({
-          kind: 'notice',
-          id: `cmd-billing-${Date.now()}`,
-          text: '已在浏览器中打开 Factory 账单页面',
-          tone: 'info',
-          createdAt: Date.now(),
-        });
-        this.pushStateNow();
         return;
       }
 
       case 'cwd': {
-        this.appendInfoCard(`**当前工作目录**\n\n\`${cwd}\``);
+        this.showModal({
+          kind: 'status',
+          title: '当前工作目录 (/cwd)',
+          rows: [{ label: '工作目录', value: cwd, mono: true }],
+        });
         return;
       }
 
@@ -1538,40 +1618,69 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
           (c) => c.group === 'custom_skill' || c.group === 'builtin_skill'
         ).length;
         const tok = this.tokenUsage;
-        const lines = [
-          '### 当前 Droid 会话状态',
-          `- **会话 ID**: \`${this.sessionId || '未连接'}\``,
-          `- **工作目录**: \`${cwd}\``,
-          `- **当前模型**: ${model}（推理等级: \`${this.settings.reasoningEffort || 'default'}\`）`,
-          `- **自主权限**: \`${this.settings.autonomyLevel || 'high'}\`（\`${this.settings.autonomyMode || 'auto-high'}\`）`,
-          `- **已加载技能**: ${skillCount} 个（输入 \`/skills\` 查看详情）`,
-          `- **MCP 服务器**: ${this.mcpSummary ? `${this.mcpSummary.connected}/${this.mcpSummary.total} 已连接` : '0'}`,
-          tok
-            ? `- **累计 Token**: 输入 ${tok.inputTokens.toLocaleString()} / 输出 ${tok.outputTokens.toLocaleString()} / 缓存命中 ${(tok.cacheReadTokens || 0).toLocaleString()}`
-            : '- **累计 Token**: 0',
-        ];
-        this.appendInfoCard(lines.join('\n'));
+        this.showModal({
+          kind: 'status',
+          title: '当前 Droid 会话状态 (/status)',
+          rows: [
+            { label: '会话 ID', value: this.sessionId || '未连接', mono: true },
+            { label: '工作目录', value: cwd, mono: true },
+            {
+              label: '当前模型',
+              value: `${model}（推理: ${this.settings.reasoningEffort || 'default'}）`,
+            },
+            {
+              label: '自主权限',
+              value: `${this.settings.autonomyLevel || 'high'} (${this.settings.autonomyMode || 'auto-high'})`,
+              mono: true,
+            },
+            { label: '已加载技能', value: `${skillCount} 个` },
+            {
+              label: 'MCP 服务器',
+              value: this.mcpSummary
+                ? `${this.mcpSummary.connected}/${this.mcpSummary.total} 已连接`
+                : '0',
+            },
+            {
+              label: '累计 Token',
+              value: tok
+                ? `输入 ${tok.inputTokens.toLocaleString()} / 输出 ${tok.outputTokens.toLocaleString()} / 缓存 ${(tok.cacheReadTokens || 0).toLocaleString()}`
+                : '0',
+              mono: true,
+            },
+          ],
+        });
         return;
       }
 
       case 'cost': {
         const tok = this.tokenUsage;
-        if (!tok) {
-          this.appendInfoCard('当前会话暂无 Token 消耗记录。');
-          return;
-        }
-        const lines = [
-          '### 当前会话用量统计',
-          `- **输入 Tokens**: ${tok.inputTokens.toLocaleString()}`,
-          `- **输出 Tokens**: ${tok.outputTokens.toLocaleString()}`,
-          `- **思考 Tokens**: ${(tok.thinkingTokens || 0).toLocaleString()}`,
-          `- **缓存创建 Tokens**: ${(tok.cacheCreationTokens || 0).toLocaleString()}`,
-          `- **缓存命中 Tokens**: ${(tok.cacheReadTokens || 0).toLocaleString()}`,
-          tok.factoryCredits !== undefined
-            ? `- **Factory Credits**: ${tok.factoryCredits.toLocaleString()}`
-            : '',
-        ].filter(Boolean);
-        this.appendInfoCard(lines.join('\n'));
+        this.showModal({
+          kind: 'status',
+          title: '当前会话用量统计 (/cost)',
+          rows: [
+            { label: '输入 Tokens', value: (tok?.inputTokens || 0).toLocaleString(), mono: true },
+            { label: '输出 Tokens', value: (tok?.outputTokens || 0).toLocaleString(), mono: true },
+            { label: '思考 Tokens', value: (tok?.thinkingTokens || 0).toLocaleString(), mono: true },
+            {
+              label: '缓存创建 Tokens',
+              value: (tok?.cacheCreationTokens || 0).toLocaleString(),
+              mono: true,
+            },
+            {
+              label: '缓存命中 Tokens',
+              value: (tok?.cacheReadTokens || 0).toLocaleString(),
+              mono: true,
+            },
+            {
+              label: 'Factory Credits',
+              value:
+                tok?.factoryCredits !== undefined
+                  ? tok.factoryCredits.toLocaleString()
+                  : '0',
+              mono: true,
+            },
+          ],
+        });
         return;
       }
 
@@ -1579,69 +1688,52 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
         const res = this.client?.isRunning()
           ? await this.client.listMcpServers()
           : { servers: [] };
-        if (res.servers.length === 0) {
-          this.appendInfoCard('### MCP 服务器\n\n当前未配置或未连接任何 MCP 服务器。可在终端运行 `droid mcp` 管理配置。');
-          return;
-        }
-        const rows = res.servers.map((s) => {
-          const sName = String(s.name || s.id || 'unknown');
-          const status = String(s.status || s.state || 'unknown');
-          return `- **${sName}** — \`${status}\``;
+        this.showModal({
+          kind: 'mcp',
+          title: `MCP 服务器 (${res.servers.length})`,
+          servers: res.servers.map((s) => ({
+            name: String(s.name || s.id || 'unknown'),
+            status: String(s.status || s.state || 'unknown'),
+            detail: typeof s.url === 'string' ? s.url : typeof s.command === 'string' ? s.command : undefined,
+          })),
         });
-        this.appendInfoCard(`### MCP 服务器 (${res.servers.length})\n\n${rows.join('\n')}`);
         return;
       }
 
       case 'models': {
         const visible = this.availableModels.filter((m) => !m.deprecated);
-        const rows = visible.map((m) => {
-          const active = m.modelId === this.settings.modelId ? ' **(当前)**' : '';
-          const efforts = (m.supportedReasoningEfforts || []).join(', ');
-          return `- **${m.displayName}**${active} — \`${m.modelId}\`${efforts ? `（推理: ${efforts}）` : ''}`;
+        this.showModal({
+          kind: 'models',
+          title: `可用模型 (${visible.length})`,
+          currentModelId: this.settings.modelId,
+          models: visible,
         });
-        this.appendInfoCard(`### 可用模型 (${visible.length})\n\n${rows.join('\n')}`);
         return;
       }
 
       case 'skills': {
         await this.refreshSlashCommands();
-        const customSkills = this.slashCommands.filter((c) => c.group === 'custom_skill');
-        const builtinSkills = this.slashCommands.filter((c) => c.group === 'builtin_skill');
-        const filterQ = (args || '').toLowerCase();
-        const fmt = (arr: SlashCommandItem[]) =>
-          arr
-            .filter(
-              (s) =>
-                !filterQ ||
-                s.name.toLowerCase().includes(filterQ) ||
-                s.description.toLowerCase().includes(filterQ)
-            )
-            .map((s) => {
-              const pathHint = s.filePath ? ` · \`${s.filePath}\`` : '';
-              return `- **/${s.name}** — ${s.description}${pathHint}`;
-            })
-            .join('\n');
-
-        const parts = [`### 已加载技能 (${customSkills.length + builtinSkills.length})`];
-        if (customSkills.length > 0) {
-          parts.push(`#### 个人 / 项目技能 (${customSkills.length})\n${fmt(customSkills) || '无匹配项'}`);
-        }
-        if (builtinSkills.length > 0) {
-          parts.push(`#### 内置技能 (${builtinSkills.length})\n${fmt(builtinSkills) || '无匹配项'}`);
-        }
-        parts.push('> 提示：点击路径可直接打开 `SKILL.md` 查看完整内容，或在输入框输入 `/技能名` 直接调用。');
-        this.appendInfoCard(parts.join('\n\n'));
+        const skills = this.slashCommands.filter(
+          (c) => c.group === 'custom_skill' || c.group === 'builtin_skill'
+        );
+        this.showModal({
+          kind: 'skills',
+          title: `已加载技能 (${skills.length})`,
+          skills,
+        });
         return;
       }
 
       case 'help': {
-        const rows = BUILTIN_SLASH_COMMANDS.map((c) => `- **/${c.name}** — ${c.description}`);
         const skillCount = this.slashCommands.filter(
           (c) => c.group === 'custom_skill' || c.group === 'builtin_skill'
         ).length;
-        this.appendInfoCard(
-          `### 可用斜杠命令\n\n${rows.join('\n')}\n\n此外当前环境还有 **${skillCount}** 个 Droid 技能，在输入框输入 \`/\` 即可检索并调用，或点菜单右侧眼睛图标直接打开查看源码。`
-        );
+        this.showModal({
+          kind: 'help',
+          title: 'Droid 斜杠命令一览 (/help)',
+          commands: BUILTIN_SLASH_COMMANDS,
+          skillCount,
+        });
         return;
       }
 

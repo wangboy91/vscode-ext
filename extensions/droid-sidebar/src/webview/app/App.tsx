@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Loader2, AlertCircle, RotateCw } from 'lucide-react';
 import {
   AttachedContext,
+  CommandModalData,
   ExtensionToWebviewMessage,
   FileSearchResultItem,
   ImageAttachment,
@@ -12,6 +13,7 @@ import { Header } from './components/Header';
 import { HistoryPopover } from './components/HistoryPopover';
 import { MessageList } from './components/MessageList';
 import { Composer } from './components/Composer';
+import { CommandModal } from './components/CommandModal';
 
 const INITIAL_STATE: WebviewStateSnapshot = {
   connectionState: 'connecting',
@@ -35,6 +37,7 @@ export const App: React.FC = () => {
   const [attachments, setAttachments] = useState<AttachedContext[]>([]);
   const [images, setImages] = useState<ImageAttachment[]>([]);
   const [fileSearchResults, setFileSearchResults] = useState<FileSearchResultItem[]>([]);
+  const [modal, setModal] = useState<CommandModalData | null>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
 
   useEffect(() => {
@@ -56,6 +59,8 @@ export const App: React.FC = () => {
         inputRef.current?.focus();
       } else if (msg.type === 'fileSearchResults') {
         setFileSearchResults(msg.files);
+      } else if (msg.type === 'showModal') {
+        setModal(msg.payload);
       } else if (msg.type === 'openHistory') {
         setHistoryOpen(true);
         vscode.postMessage({ type: 'refreshSessions' });
@@ -262,6 +267,25 @@ export const App: React.FC = () => {
           vscode.postMessage({ type: 'updateSettings', patch })
         }
         inputRef={inputRef}
+      />
+
+      <CommandModal
+        modal={modal}
+        onClose={() => setModal(null)}
+        onOpenFile={(filePath) => vscode.postMessage({ type: 'openFile', filePath })}
+        onSelectModel={(modelId) =>
+          vscode.postMessage({ type: 'updateSettings', patch: { modelId } })
+        }
+        onRunCommand={(name) =>
+          vscode.postMessage({ type: 'runSlashCommand', name })
+        }
+        onInsertSkill={(skillName) => {
+          vscode.postMessage({ type: 'sendMessage', text: `/${skillName}` });
+        }}
+        onOpenTerminal={(initialCommand) =>
+          vscode.postMessage({ type: 'openDroidTerminal', initialCommand })
+        }
+        onOpenUrl={(url) => vscode.postMessage({ type: 'openExternalUrl', url })}
       />
     </div>
   );

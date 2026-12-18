@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.3
+
+- Upgraded `/` inspection commands (`/skills`, `/models`, `/mcp`, `/status`, `/cost`, `/cwd`, `/limits`, `/doctor`, `/help`) to render in a dedicated interactive **Command Modal** instead of cluttering the chat timeline.
+- Added `/doctor` command backed by real `droid doctor` CLI execution.
+- Removed unsolicited external browser confirmation popups on `/limits`; the modal now shows live session usage with explicit buttons to open Droid TUI in terminal or Factory Billing in browser.
+
 ## 0.2.2
 
 - Added `/limits`, `/sessions`, and `/terminal` (launches native Droid CLI TUI in VS Code terminal resuming the current session) to the `/` slash command palette.

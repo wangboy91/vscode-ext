@@ -136,6 +136,10 @@ export class DroidClient extends EventEmitter {
     return raw;
   }
 
+  public getResolvedExecutable(): string {
+    return this.resolveExecutable();
+  }
+
   public isRunning(): boolean {
     return this.proc !== null && !this.proc.killed && this.proc.exitCode === null;
   }

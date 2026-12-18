@@ -65,6 +65,50 @@ export interface SlashCommandItem {
   action: 'run' | 'insert';
 }
 
+export type CommandModalData =
+  | {
+      kind: 'skills';
+      title: string;
+      skills: SlashCommandItem[];
+    }
+  | {
+      kind: 'models';
+      title: string;
+      currentModelId?: string;
+      models: DroidModelInfo[];
+    }
+  | {
+      kind: 'mcp';
+      title: string;
+      servers: Array<{ name: string; status: string; detail?: string }>;
+    }
+  | {
+      kind: 'status';
+      title: string;
+      rows: Array<{ label: string; value: string; mono?: boolean }>;
+    }
+  | {
+      kind: 'limits';
+      title: string;
+      rows: Array<{ label: string; value: string; mono?: boolean }>;
+      note: string;
+      billingUrl: string;
+    }
+  | {
+      kind: 'cli_output';
+      title: string;
+      command: string;
+      loading?: boolean;
+      output: string;
+      isError?: boolean;
+    }
+  | {
+      kind: 'help';
+      title: string;
+      commands: SlashCommandItem[];
+      skillCount: number;
+    };
+
 export interface ImageAttachment {
   id: string;
   name: string;
@@ -191,6 +235,7 @@ export type ExtensionToWebviewMessage =
   | { type: 'attachContext'; payload: AttachedContext }
   | { type: 'attachImages'; payload: ImageAttachment[] }
   | { type: 'fileSearchResults'; query: string; files: FileSearchResultItem[] }
+  | { type: 'showModal'; payload: CommandModalData }
   | { type: 'openHistory' }
   | { type: 'focusInput' };
 
@@ -200,6 +245,8 @@ export type WebviewToExtensionMessage =
   | { type: 'steerMessage'; text: string; attachments?: AttachedContext[]; images?: ImageAttachment[] }
   | { type: 'runSlashCommand'; name: string; args?: string }
   | { type: 'refreshSlashCommands' }
+  | { type: 'openDroidTerminal'; initialCommand?: string }
+  | { type: 'openExternalUrl'; url: string }
   | { type: 'promoteQueued'; text: string }
   | { type: 'interrupt' }
   | { type: 'newSession' }
