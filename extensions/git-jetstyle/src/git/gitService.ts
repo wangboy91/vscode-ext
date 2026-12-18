@@ -27,6 +27,8 @@ export interface DiffFileEntry {
   path: string;
   status: 'M' | 'A' | 'D' | 'R';
   oldPath?: string;
+  /** Optional path inside targetRef when comparing a monorepo subdirectory against a subtree remote branch */
+  targetPath?: string;
 }
 
 export interface GitCommitSummary {
@@ -606,6 +608,69 @@ export class GitService {
     } catch {
       return { ahead: 0, behind: 0 };
     }
+  }
+
+  async getDiffFilesWithSubtreeWorkingTree(targetRef: string, prefix: string): Promise<DiffFileEntry[]> {
+    const cleanPrefix = prefix.replace(/^\/+|\/+$/g, '');
+    const map = new Map<string, DiffFileEntry>();
+
+    // 1. Compare subtree remote branch root directly against HEAD:<prefix>
+    try {
+      const out = await this.runGit(['diff', '--name-status', targetRef, `HEAD:${cleanPrefix}`]);
+      for (const line of out.split(/\r?\n/)) {
+        if (!line.trim()) {
+          continue;
+        }
+        const parts = line.split('\t');
+        const rawStatus = parts[0] || 'M';
+        const code = rawStatus[0] as 'M' | 'A' | 'D' | 'R';
+        if (code === 'R' && parts.length >= 3) {
+          const oldSub = unquoteGitPath(parts[1]).replace(/\\/g, '/');
+          const newSub = unquoteGitPath(parts[2]).replace(/\\/g, '/');
+          const fullPath = `${cleanPrefix}/${newSub}`;
+          map.set(fullPath, { status: 'R', path: fullPath, oldPath: `${cleanPrefix}/${oldSub}`, targetPath: oldSub });
+        } else if (parts.length >= 2) {
+          const subPath = unquoteGitPath(parts[1]).replace(/\\/g, '/');
+          const fullPath = `${cleanPrefix}/${subPath}`;
+          map.set(fullPath, { status: code, path: fullPath, targetPath: subPath });
+        }
+      }
+    } catch {
+      // Fallback if HEAD:<prefix> doesn't exist yet
+    }
+
+    // 2. Overlay any uncommitted working-tree changes under <prefix>/
+    const statusFiles = await this.getStatus();
+    const prefixWithSlash = `${cleanPrefix}/`;
+    for (const sf of statusFiles) {
+      if (!sf.path.startsWith(prefixWithSlash)) {
+        continue;
+      }
+      const subPath = sf.path.slice(prefixWithSlash.length);
+      const localExists = fs.existsSync(path.join(this.workspaceRoot, sf.path));
+      const localContent = localExists ? this.getWorkingTreeFileContent(sf.path) : '';
+      let remoteExists = true;
+      let remoteContent = '';
+      try {
+        remoteContent = await this.runGit(['show', `${targetRef}:${subPath}`]);
+      } catch {
+        remoteExists = false;
+      }
+
+      if (localExists && remoteExists && localContent === remoteContent) {
+        map.delete(sf.path);
+      } else if (!localExists && !remoteExists) {
+        map.delete(sf.path);
+      } else if (localExists && !remoteExists) {
+        map.set(sf.path, { status: 'A', path: sf.path, targetPath: subPath });
+      } else if (!localExists && remoteExists) {
+        map.set(sf.path, { status: 'D', path: sf.path, targetPath: subPath });
+      } else {
+        map.set(sf.path, { status: 'M', path: sf.path, targetPath: subPath });
+      }
+    }
+
+    return Array.from(map.values()).sort((a, b) => a.path.localeCompare(b.path));
   }
 
   async getDiffFilesWithWorkingTree(targetRef: string): Promise<DiffFileEntry[]> {

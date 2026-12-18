@@ -55,6 +55,16 @@ export interface FileSearchResultItem {
   filePath: string;
 }
 
+export interface SlashCommandItem {
+  name: string;
+  description: string;
+  group: 'builtin' | 'command' | 'custom_skill' | 'builtin_skill';
+  filePath?: string;
+  location?: string;
+  /** 'run' executes immediately on select; 'insert' fills '/name ' into composer */
+  action: 'run' | 'insert';
+}
+
 export interface ImageAttachment {
   id: string;
   name: string;
@@ -171,6 +181,7 @@ export interface WebviewStateSnapshot {
   items: TimelineItem[];
   pendingPermissions: PermissionRequestItem[];
   pendingAskUsers: AskUserRequestItem[];
+  slashCommands: SlashCommandItem[];
   sessions: SessionSummary[];
   activeEditor?: ActiveEditorInfo;
 }
@@ -180,12 +191,15 @@ export type ExtensionToWebviewMessage =
   | { type: 'attachContext'; payload: AttachedContext }
   | { type: 'attachImages'; payload: ImageAttachment[] }
   | { type: 'fileSearchResults'; query: string; files: FileSearchResultItem[] }
+  | { type: 'openHistory' }
   | { type: 'focusInput' };
 
 export type WebviewToExtensionMessage =
   | { type: 'ready' }
   | { type: 'sendMessage'; text: string; attachments?: AttachedContext[]; images?: ImageAttachment[] }
   | { type: 'steerMessage'; text: string; attachments?: AttachedContext[]; images?: ImageAttachment[] }
+  | { type: 'runSlashCommand'; name: string; args?: string }
+  | { type: 'refreshSlashCommands' }
   | { type: 'promoteQueued'; text: string }
   | { type: 'interrupt' }
   | { type: 'newSession' }

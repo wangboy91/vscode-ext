@@ -5,6 +5,8 @@ import {
   Zap,
   Paperclip,
   ImagePlus,
+  Terminal,
+  Eye,
   X,
   FileCode2,
   MessageSquare,
@@ -21,6 +23,7 @@ import {
   FileSearchResultItem,
   ImageAttachment,
   SessionSummary,
+  SlashCommandItem,
 } from '../../../protocol/types';
 
 interface Props {
@@ -34,9 +37,13 @@ interface Props {
   sessions: SessionSummary[];
   activeSessionId?: string;
   fileSearchResults: FileSearchResultItem[];
+  slashCommands: SlashCommandItem[];
   queuedMessages: Array<{ id?: string; text: string }>;
   onSend: (text: string) => void;
   onSteer: (text: string) => void;
+  onRunSlashCommand: (name: string, args?: string) => void;
+  onRefreshSlashCommands: () => void;
+  onOpenFile: (filePath: string) => void;
   onPromoteQueued: (text: string) => void;
   onInterrupt: () => void;
   onPickFiles: () => void;
@@ -120,6 +127,21 @@ function detectMention(value: string, caret: number): { start: number; query: st
   return { start: atIndex, query: match[2] || '' };
 }
 
+function detectSlashCommand(value: string, caret: number): { query: string } | null {
+  const before = value.slice(0, caret);
+  // Trigger only when input starts with '/' and caret is still in the command token (no space yet)
+  const match = before.match(/^\/([^\s/]*)$/);
+  if (!match) return null;
+  return { query: match[1] || '' };
+}
+
+const SLASH_GROUP_LABELS: Record<SlashCommandItem['group'], string> = {
+  builtin: '内置命令 & 配置',
+  command: '自定义命令',
+  custom_skill: '个人 / 项目技能',
+  builtin_skill: 'Droid 内置技能',
+};
+
 export const Composer: React.FC<Props> = ({
   disabled,
   isBusy,
@@ -131,9 +153,13 @@ export const Composer: React.FC<Props> = ({
   sessions,
   activeSessionId,
   fileSearchResults,
+  slashCommands,
   queuedMessages,
   onSend,
   onSteer,
+  onRunSlashCommand,
+  onRefreshSlashCommands,
+  onOpenFile,
   onPromoteQueued,
   onInterrupt,
   onPickFiles,
@@ -152,6 +178,8 @@ export const Composer: React.FC<Props> = ({
   const [isDragOver, setIsDragOver] = useState(false);
   const [mention, setMention] = useState<{ start: number; query: string } | null>(null);
   const [mentionIdx, setMentionIdx] = useState(0);
+  const [slash, setSlash] = useState<{ query: string } | null>(null);
+  const [slashIdx, setSlashIdx] = useState(0);
   const composingRef = useRef(false);
   const searchTimerRef = useRef<number | null>(null);
 
@@ -196,9 +224,26 @@ export const Composer: React.FC<Props> = ({
     return [...sessionMatches, ...fileMatches];
   }, [mention, sessions, activeSessionId, fileSearchResults]);
 
+  const slashCandidates = useMemo<SlashCommandItem[]>(() => {
+    if (!slash) return [];
+    const q = slash.query.trim().toLowerCase();
+    return slashCommands
+      .filter(
+        (cmd) =>
+          !q ||
+          cmd.name.toLowerCase().includes(q) ||
+          cmd.description.toLowerCase().includes(q)
+      )
+      .slice(0, 40);
+  }, [slash, slashCommands]);
+
   useEffect(() => {
     setMentionIdx(0);
   }, [mention?.query, mentionCandidates.length]);
+
+  useEffect(() => {
+    setSlashIdx(0);
+  }, [slash?.query, slashCandidates.length]);
 
   useEffect(() => {
     if (!mention) return;
@@ -249,9 +294,30 @@ export const Composer: React.FC<Props> = ({
     setTimeout(() => inputRef.current?.focus(), 20);
   };
 
+  const selectSlashCandidate = (cmd: SlashCommandItem) => {
+    setSlash(null);
+    if (cmd.action === 'run') {
+      setText('');
+      if (inputRef.current) {
+        inputRef.current.style.height = 'auto';
+      }
+      onRunSlashCommand(cmd.name);
+    } else {
+      const filled = `/${cmd.name} `;
+      setText(filled);
+      setTimeout(() => {
+        if (inputRef.current) {
+          inputRef.current.focus();
+          inputRef.current.setSelectionRange(filled.length, filled.length);
+        }
+      }, 20);
+    }
+  };
+
   const handleSubmit = (steerNow = false) => {
     if (!canSend) return;
     setMention(null);
+    setSlash(null);
     if (steerNow && isBusy) {
       onSteer(text.trim());
     } else {
@@ -264,6 +330,34 @@ export const Composer: React.FC<Props> = ({
   };
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    if (slash && slashCandidates.length > 0 && !composingRef.current) {
+      if (e.key === 'ArrowDown') {
+        e.preventDefault();
+        setSlashIdx((i) => (i + 1) % slashCandidates.length);
+        return;
+      }
+      if (e.key === 'ArrowUp') {
+        e.preventDefault();
+        setSlashIdx((i) => (i - 1 + slashCandidates.length) % slashCandidates.length);
+        return;
+      }
+      if (e.key === 'Enter' || e.key === 'Tab') {
+        e.preventDefault();
+        const picked = slashCandidates[slashIdx] || slashCandidates[0];
+        if (picked) selectSlashCandidate(picked);
+        return;
+      }
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        setSlash(null);
+        return;
+      }
+    } else if (slash && e.key === 'Escape') {
+      e.preventDefault();
+      setSlash(null);
+      return;
+    }
+
     if (mention && mentionCandidates.length > 0 && !composingRef.current) {
       if (e.key === 'ArrowDown') {
         e.preventDefault();
@@ -311,6 +405,17 @@ export const Composer: React.FC<Props> = ({
     el.style.height = `${Math.min(el.scrollHeight, 160)}px`;
 
     const caret = el.selectionStart ?? val.length;
+    const detectedSlash = detectSlashCommand(val, caret);
+    if (detectedSlash) {
+      if (!slash) {
+        onRefreshSlashCommands();
+      }
+      setSlash(detectedSlash);
+      setMention(null);
+      return;
+    }
+    setSlash(null);
+
     const detected = detectMention(val, caret);
     if (detected && !mention) {
       onRefreshSessions();
@@ -370,8 +475,83 @@ export const Composer: React.FC<Props> = ({
   const sessionCandidates = mentionCandidates.filter((c) => c.kind === 'session');
   const fileCandidates = mentionCandidates.filter((c) => c.kind === 'file');
 
+  const slashGroupOrder: SlashCommandItem['group'][] = [
+    'builtin',
+    'command',
+    'custom_skill',
+    'builtin_skill',
+  ];
+
+  const handleTriggerSlashButton = () => {
+    if (disabled) return;
+    onRefreshSlashCommands();
+    if (!text.startsWith('/')) {
+      setText('/');
+    }
+    setSlash({ query: text.startsWith('/') ? text.slice(1).split(/\s/)[0] : '' });
+    setMention(null);
+    setTimeout(() => {
+      if (inputRef.current) {
+        inputRef.current.focus();
+        const len = inputRef.current.value.length;
+        inputRef.current.setSelectionRange(len, len);
+      }
+    }, 20);
+  };
+
   return (
     <div className="composer-container">
+      {slash && (
+        <div className="mention-popover slash-popover">
+          {slashCandidates.length === 0 ? (
+            <div className="mention-empty">没有匹配的 / 命令或技能</div>
+          ) : (
+            slashGroupOrder.map((grp) => {
+              const items = slashCandidates.filter((c) => c.group === grp);
+              if (items.length === 0) return null;
+              return (
+                <div key={grp} className="mention-section">
+                  <div className="mention-section-title">{SLASH_GROUP_LABELS[grp]}</div>
+                  {items.map((cmd) => {
+                    const globalIdx = slashCandidates.indexOf(cmd);
+                    return (
+                      <div
+                        key={cmd.name}
+                        className={`mention-row slash-row ${globalIdx === slashIdx ? 'is-active' : ''}`}
+                        onMouseDown={(e) => {
+                          e.preventDefault();
+                          selectSlashCandidate(cmd);
+                        }}
+                      >
+                        <span className="slash-cmd-name">/{cmd.name}</span>
+                        <span className="slash-cmd-desc" title={cmd.description}>
+                          {cmd.description}
+                        </span>
+                        {cmd.filePath && (
+                          <button
+                            type="button"
+                            className="slash-view-btn"
+                            title={`查看源码: ${cmd.filePath}`}
+                            onMouseDown={(e) => {
+                              e.preventDefault();
+                              e.stopPropagation();
+                              setSlash(null);
+                              onOpenFile(cmd.filePath!);
+                            }}
+                          >
+                            <Eye size={12} />
+                          </button>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              );
+            })
+          )}
+        </div>
+      )}
+
       {mention && (
         <div className="mention-popover">
           {mentionCandidates.length === 0 ? (
@@ -532,8 +712,8 @@ export const Composer: React.FC<Props> = ({
           disabled={disabled}
           placeholder={
             isBusy
-              ? '输入后续指令：Enter 排队，Ctrl+Enter 立即插队，输入 @ 引用会话或文件...'
-              : '向 Droid 下达任务，输入 @ 引用其他会话/文件，Ctrl+V 粘贴截图...'
+              ? '输入后续指令：Enter 排队，Ctrl+Enter 插队，/ 唤起命令，@ 引用会话/文件...'
+              : '向 Droid 下达任务，输入 / 唤起命令，@ 引用会话/文件，Ctrl+V 粘贴截图...'
           }
           onChange={handleInput}
           onKeyDown={handleKeyDown}
@@ -548,6 +728,16 @@ export const Composer: React.FC<Props> = ({
 
         <div className="composer-toolbar">
           <div className="composer-controls">
+            <button
+              type="button"
+              className="toolbar-icon-btn"
+              onClick={handleTriggerSlashButton}
+              title="唤起 / 命令与技能菜单"
+              disabled={disabled}
+            >
+              <Terminal size={13} />
+            </button>
+
             <button
               type="button"
               className="toolbar-icon-btn"

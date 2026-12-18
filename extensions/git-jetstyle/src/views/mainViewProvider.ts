@@ -3,7 +3,7 @@ import * as path from 'path';
 import * as vscode from 'vscode';
 import { DiffFileEntry, GitService } from '../git/gitService';
 import { DiscoveredRepo } from '../git/repoDiscovery';
-import { SubrepoService, SubrepoStatus } from '../git/subrepoService';
+import { SubrepoService, SubrepoStatus, SubrepoUnmergedError } from '../git/subrepoService';
 
 export interface IndependentRepoSummary extends DiscoveredRepo {
   isActive: boolean;
@@ -20,6 +20,7 @@ export interface MainViewCallbacks {
   onSelectDiffSessionFile: (index: number) => void;
   onOpenThreeWayMerge: (filePath: string) => void;
   onOpenHistory: () => void;
+  onShowBranchHistory: (branchName: string) => void;
   onShowFileHistory: (filePath: string) => void;
   onCompareWithCurrent: (branchName: string) => void;
   onCompareWithWorkingTree: (branchName: string) => void;
@@ -461,6 +462,12 @@ export class MainViewProvider implements vscode.WebviewViewProvider {
             this.callbacks.onAfterGitChange();
             break;
           }
+          case 'compareSubrepo': {
+            if (msg.remote && msg.branch) {
+              this.callbacks.onCompareWithWorkingTree(`${msg.remote}/${msg.branch}`);
+            }
+            break;
+          }
           case 'pushSubrepo': {
             const sub = this.getSubrepoService();
             if (!sub) {
@@ -470,18 +477,75 @@ export class MainViewProvider implements vscode.WebviewViewProvider {
             const pushMode = vscode.workspace
               .getConfiguration('gitJetStyle')
               .get<'commit-tree' | 'subtree'>('subrepoPushMode', 'commit-tree');
-            let summary = '';
-            await vscode.window.withProgress(
-              {
-                location: vscode.ProgressLocation.Notification,
-                title: `正在同步推送 ${msg.prefix} → ${msg.remote}/${branch}...`
-              },
-              async () => {
-                summary = await sub.pushSubrepo(msg.remote, msg.prefix, branch, pushMode);
+            try {
+              let summary = '';
+              await vscode.window.withProgress(
+                {
+                  location: vscode.ProgressLocation.Notification,
+                  title: `正在同步推送 ${msg.prefix} → ${msg.remote}/${branch}...`
+                },
+                async () => {
+                  summary = await sub.pushSubrepo(msg.remote, msg.prefix, branch, pushMode, false);
+                }
+              );
+              vscode.window.showInformationMessage(summary);
+              await this.refresh(false);
+            } catch (e: unknown) {
+              if (!(e instanceof SubrepoUnmergedError)) {
+                throw e;
               }
-            );
-            vscode.window.showInformationMessage(summary);
-            await this.refresh(false);
+              const shortHash = e.remoteCommitHash.slice(0, 7);
+              const choice = await vscode.window.showWarningMessage(
+                `${e.remote}/${e.branch} 存在未在本地 Git 祖先记录中的远端提交：${shortHash} — "${e.remoteSubject}"`,
+                {
+                  modal: true,
+                  detail:
+                    `• 查看差异：打开 ${e.prefix}/ 与 ${e.remote}/${e.branch} 的精准并排对比\n` +
+                    `• 先拉取合并：把远端提交合入本地后再推送（推荐）\n` +
+                    `• 确认已合入，继续推送：若你已通过其他方式合入该提交，将以 ${shortHash} 为父提交安全 Fast-Forward 推送（完整保留同事历史，不强推）`
+                },
+                '查看差异',
+                '先拉取合并',
+                '确认已合入，继续推送'
+              );
+              if (choice === '查看差异') {
+                this.callbacks.onCompareWithWorkingTree(`${e.remote}/${e.branch}`);
+              } else if (choice === '先拉取合并') {
+                try {
+                  let pullSummary = '';
+                  await vscode.window.withProgress(
+                    {
+                      location: vscode.ProgressLocation.Notification,
+                      title: `正在从 ${e.remote}/${e.branch} 拉取合并到 ${e.prefix}...`
+                    },
+                    async () => {
+                      pullSummary = await sub.pullSubrepo(e.remote, e.prefix, e.branch);
+                    }
+                  );
+                  vscode.window.showInformationMessage(pullSummary || `已将 ${e.remote}/${e.branch} 合入 ${e.prefix}`);
+                } catch (pullErr: unknown) {
+                  const handled = await this.handleConflictsIfAny(`拉取子仓 ${e.prefix}`);
+                  if (!handled) {
+                    throw pullErr;
+                  }
+                }
+                await this.refresh(false);
+                this.callbacks.onAfterGitChange();
+              } else if (choice === '确认已合入，继续推送') {
+                let forceSummary = '';
+                await vscode.window.withProgress(
+                  {
+                    location: vscode.ProgressLocation.Notification,
+                    title: `正在以 ${shortHash} 为父提交安全推送 ${e.prefix} → ${e.remote}/${e.branch}...`
+                  },
+                  async () => {
+                    forceSummary = await sub.pushSubrepo(e.remote, e.prefix, e.branch, pushMode, true);
+                  }
+                );
+                vscode.window.showInformationMessage(forceSummary);
+                await this.refresh(false);
+              }
+            }
             break;
           }
           case 'pushAllSubrepos': {
@@ -770,6 +834,11 @@ export class MainViewProvider implements vscode.WebviewViewProvider {
             break;
           case 'compareWorkingTree':
             this.callbacks.onCompareWithWorkingTree(msg.branch);
+            break;
+          case 'showBranchHistory':
+            if (msg.branch) {
+              this.callbacks.onShowBranchHistory(String(msg.branch));
+            }
             break;
           case 'merge': {
             const current = await git!.getCurrentBranch();
@@ -3105,6 +3174,7 @@ export class MainViewProvider implements vscode.WebviewViewProvider {
     }
 
     addDivider();
+    addItem('查看此分支历史 (Git Log)', () => vscode.postMessage({ type: 'showBranchHistory', branch: branch.name }));
     if (!branch.isCurrent) {
       addItem("与 '" + currentBranch + "' 比较", () => vscode.postMessage({ type: 'compareWithCurrent', branch: branch.name }));
     }
@@ -3264,9 +3334,18 @@ export class MainViewProvider implements vscode.WebviewViewProvider {
       const spacer = document.createElement('span');
       spacer.className = 'spacer';
 
+      const btnDiff = document.createElement('button');
+      btnDiff.className = 'icon-btn icon-only';
+      btnDiff.innerHTML = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 5.5h10M10.5 3 13 5.5 10.5 8"/><path d="M13 10.5H3M5.5 8 3 10.5 5.5 13"/></svg>';
+      btnDiff.title = '对比本地 ' + sr.prefix + '/ 与 ' + sr.remote + '/' + sr.branch + ' 的差异';
+      btnDiff.disabled = sr.state === 'remote-missing' || isPulling || isPushing;
+      btnDiff.addEventListener('click', () => {
+        vscode.postMessage({ type: 'compareSubrepo', remote: sr.remote, branch: sr.branch });
+      });
+
       const btnRemove = document.createElement('button');
-      btnRemove.className = 'icon-btn';
-      btnRemove.textContent = '×';
+      btnRemove.className = 'icon-btn icon-only';
+      btnRemove.innerHTML = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M4.5 4.5l7 7M11.5 4.5l-7 7"/></svg>';
       btnRemove.title = '解除此子仓关联';
       btnRemove.addEventListener('click', () => {
         vscode.postMessage({ type: 'removeSubrepoMapping', remote: sr.remote, prefix: sr.prefix });
@@ -3275,6 +3354,7 @@ export class MainViewProvider implements vscode.WebviewViewProvider {
       actions.appendChild(btnPull);
       actions.appendChild(btnPush);
       actions.appendChild(spacer);
+      actions.appendChild(btnDiff);
       actions.appendChild(btnRemove);
 
       card.appendChild(head);

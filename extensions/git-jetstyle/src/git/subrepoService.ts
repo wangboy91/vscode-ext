@@ -31,6 +31,21 @@ export interface SubrepoStatus extends SubrepoMapping {
   remoteTree?: string;
 }
 
+export class SubrepoUnmergedError extends Error {
+  constructor(
+    public readonly remote: string,
+    public readonly branch: string,
+    public readonly prefix: string,
+    public readonly remoteCommitHash: string,
+    public readonly remoteSubject: string
+  ) {
+    super(
+      `${remote}/${branch} 有尚未合入当前分支的远端提交（"${remoteSubject}"），为防止覆盖他人代码，请先点击「拉取合并」后再推送`
+    );
+    this.name = 'SubrepoUnmergedError';
+  }
+}
+
 export class SubrepoService {
   constructor(
     private readonly workspaceRoot: string,
@@ -478,7 +493,8 @@ export class SubrepoService {
     remote: string,
     prefix: string,
     branch: string,
-    mode: 'commit-tree' | 'subtree' = 'commit-tree'
+    mode: 'commit-tree' | 'subtree' = 'commit-tree',
+    allowIncludeUnmerged = false
   ): Promise<string> {
     const repoName = path.basename(this.workspaceRoot);
     const headHash = (await this.runGit(['rev-parse', '--verify', 'HEAD'])).trim();
@@ -507,10 +523,8 @@ export class SubrepoService {
       // Verify remote commit/tree is already included in HEAD (prevents overwriting unseen collaborator commits)
       const subject = (await this.runGit(['log', '-1', '--format=%s', remoteBase])).trim();
       const remoteInHistory = await this.isRemoteTreeInLocalHistory(headHash, remoteBase, prefix, remoteTree, subject);
-      if (!remoteInHistory) {
-        throw new Error(
-          `${remote}/${branch} 有尚未合入当前分支的远端提交（"${subject}"），为防止覆盖他人代码，请先点击「拉取合并」后再推送`
-        );
+      if (!remoteInHistory && !allowIncludeUnmerged) {
+        throw new SubrepoUnmergedError(remote, branch, prefix, remoteBase, subject);
       }
 
       const newCommit = (

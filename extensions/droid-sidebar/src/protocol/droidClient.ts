@@ -394,6 +394,50 @@ export class DroidClient extends EventEmitter {
     await this.sendRequest('droid.interrupt_session', {});
   }
 
+  public async listSkills(): Promise<Array<Record<string, unknown>>> {
+    try {
+      const res = (await this.sendRequest('droid.list_skills', {}, 10000)) as {
+        skills?: Array<Record<string, unknown>>;
+      };
+      return Array.isArray(res?.skills) ? res.skills : [];
+    } catch {
+      return [];
+    }
+  }
+
+  public async listCommands(): Promise<Array<Record<string, unknown>>> {
+    try {
+      const res = (await this.sendRequest('droid.list_commands', {}, 10000)) as {
+        commands?: Array<Record<string, unknown>>;
+      };
+      return Array.isArray(res?.commands) ? res.commands : [];
+    } catch {
+      return [];
+    }
+  }
+
+  public async listMcpServers(): Promise<{
+    servers: Array<Record<string, unknown>>;
+    summary?: Record<string, number>;
+  }> {
+    try {
+      const res = (await this.sendRequest('droid.list_mcp_servers', {}, 10000)) as {
+        servers?: Array<Record<string, unknown>>;
+        summary?: Record<string, number>;
+      };
+      return {
+        servers: Array.isArray(res?.servers) ? res.servers : [],
+        summary: res?.summary,
+      };
+    } catch {
+      return { servers: [] };
+    }
+  }
+
+  public async compactSession(): Promise<unknown> {
+    return this.sendRequest('droid.compact_session', {}, 60000);
+  }
+
   private rejectAllPending(err: Error): void {
     for (const [, entry] of this.pending) {
       clearTimeout(entry.timer);

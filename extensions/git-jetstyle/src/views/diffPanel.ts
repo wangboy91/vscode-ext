@@ -74,7 +74,7 @@ export class DiffPanel {
             }
             const leftBefore = git.getWorkingTreeFileContent(entry.path);
             this.pushUndo(entry.path, leftBefore);
-            const rightText = await git.getFileContentAtRef(this.targetRef, entry.oldPath || entry.path);
+            const rightText = await git.getFileContentAtRef(this.targetRef, entry.targetPath || entry.oldPath || entry.path);
             git.writeWorkingTreeFileContent(entry.path, rightText);
             await this.sendCurrentFile();
             this.onFileModified();
@@ -174,7 +174,7 @@ export class DiffPanel {
     }
 
     const leftText = git.getWorkingTreeFileContent(entry.path);
-    const rightText = await git.getFileContentAtRef(this.targetRef, entry.oldPath || entry.path);
+    const rightText = await git.getFileContentAtRef(this.targetRef, entry.targetPath || entry.oldPath || entry.path);
     const hunks = computeDiffHunks(leftText, rightText);
     const target = hunks.find((h) => h.id === hunkId);
     if (!target || target.type !== 'change') {
@@ -211,7 +211,7 @@ export class DiffPanel {
     const leftText = isReadOnlyCommitDiff
       ? (this.leftRef ? await git.getFileContentAtRef(this.leftRef, entry.oldPath || entry.path) : '')
       : git.getWorkingTreeFileContent(entry.path);
-    const rightText = await git.getFileContentAtRef(this.targetRef, entry.path);
+    const rightText = await git.getFileContentAtRef(this.targetRef, entry.targetPath || entry.path);
     if (this.isDisposed) {
       return;
     }

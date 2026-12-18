@@ -15,6 +15,7 @@ import {
   ExtensionToWebviewMessage,
   ImageAttachment,
   PermissionRequestItem,
+  SlashCommandItem,
   TimelineItem,
   WebviewStateSnapshot,
   WebviewToExtensionMessage,
@@ -139,6 +140,23 @@ function summarizeTool(name: string, input: Record<string, unknown>): string {
   return name;
 }
 
+const BUILTIN_SLASH_COMMANDS: SlashCommandItem[] = [
+  { name: 'status', description: '查看当前会话状态、模型、目录与统计信息', group: 'builtin', action: 'run' },
+  { name: 'skills', description: '查看当前已加载的全部技能列表与路径', group: 'builtin', action: 'run' },
+  { name: 'mcp', description: '查看已配置的 MCP 服务器连接状态', group: 'builtin', action: 'run' },
+  { name: 'models', description: '查看当前可用模型与支持的推理等级', group: 'builtin', action: 'run' },
+  { name: 'cost', description: '查看当前会话 Token 与 Factory Credits 消耗', group: 'builtin', action: 'run' },
+  { name: 'compact', description: '手动压缩当前会话上下文以释放窗口', group: 'builtin', action: 'run' },
+  { name: 'new', description: '开启一个全新的 Droid 会话', group: 'builtin', action: 'run' },
+  { name: 'clear', description: '清空当前对话并开启新会话', group: 'builtin', action: 'run' },
+  { name: 'history', description: '打开最近历史会话列表', group: 'builtin', action: 'run' },
+  { name: 'cwd', description: '查看当前会话的工作目录', group: 'builtin', action: 'run' },
+  { name: 'settings', description: '打开 Droid Sidebar 插件设置', group: 'builtin', action: 'run' },
+  { name: 'account', description: '在浏览器中打开 Factory 账户页面', group: 'builtin', action: 'run' },
+  { name: 'billing', description: '在浏览器中打开 Factory 账单页面', group: 'builtin', action: 'run' },
+  { name: 'help', description: '查看所有可用 / 命令说明', group: 'builtin', action: 'run' },
+];
+
 export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disposable {
   public static readonly viewType = 'droidSidebar.chatView';
 
@@ -160,6 +178,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
   private items: TimelineItem[] = [];
   private pendingPermissions: PermissionRequestItem[] = [];
   private pendingAskUsers: AskUserRequestItem[] = [];
+  private slashCommands: SlashCommandItem[] = [...BUILTIN_SLASH_COMMANDS];
   private activeEditor?: ActiveEditorInfo;
 
   private pushTimer: NodeJS.Timeout | null = null;
@@ -356,6 +375,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
       this.connectionState = 'ready';
       this.errorMessage = undefined;
       this.pushStateNow();
+      void this.refreshSlashCommands();
     } catch (err) {
       this.connectionState = 'error';
       this.errorMessage = err instanceof Error ? err.message : String(err);
@@ -376,7 +396,21 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
       }
 
       case 'sendMessage': {
+        if (!msg.attachments?.length && !msg.images?.length) {
+          const handled = await this.tryHandleBuiltinSlashText(msg.text);
+          if (handled) break;
+        }
         await this.handleSendUserMessage(msg.text, msg.attachments, msg.images);
+        break;
+      }
+
+      case 'runSlashCommand': {
+        await this.executeSlashCommand(msg.name, msg.args);
+        break;
+      }
+
+      case 'refreshSlashCommands': {
+        await this.refreshSlashCommands();
         break;
       }
 
@@ -1308,6 +1342,288 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
     this.postMessage({ type: 'fileSearchResults', query, files });
   }
 
+  private async refreshSlashCommands(): Promise<void> {
+    if (!this.client || !this.client.isRunning()) {
+      this.slashCommands = [...BUILTIN_SLASH_COMMANDS];
+      this.pushStateNow();
+      return;
+    }
+
+    const [rawCommands, rawSkills] = await Promise.all([
+      this.client.listCommands(),
+      this.client.listSkills(),
+    ]);
+
+    const seen = new Set<string>(BUILTIN_SLASH_COMMANDS.map((c) => c.name));
+    const list: SlashCommandItem[] = [...BUILTIN_SLASH_COMMANDS];
+
+    for (const cmd of rawCommands) {
+      const name = String(cmd.name || '').replace(/^\/+/, '').trim();
+      if (!name || seen.has(name)) continue;
+      seen.add(name);
+      list.push({
+        name,
+        description: String(cmd.description || '自定义命令').trim().split(/\r?\n/)[0],
+        group: 'command',
+        filePath: typeof cmd.filePath === 'string' ? cmd.filePath : undefined,
+        action: 'insert',
+      });
+    }
+
+    for (const sk of rawSkills) {
+      if (sk.enabled === false) continue;
+      const name = String(sk.name || '').replace(/^\/+/, '').trim();
+      if (!name || seen.has(name)) continue;
+      seen.add(name);
+      const location = typeof sk.location === 'string' ? sk.location : '';
+      const rawDesc = String(sk.description || '').trim();
+      const firstLine = rawDesc.split(/\r?\n/)[0] || 'Droid 技能';
+      list.push({
+        name,
+        description: firstLine.length > 90 ? firstLine.slice(0, 90) + '...' : firstLine,
+        group: location === 'builtin' ? 'builtin_skill' : 'custom_skill',
+        filePath: typeof sk.filePath === 'string' ? sk.filePath : undefined,
+        location,
+        action: 'insert',
+      });
+    }
+
+    this.slashCommands = list;
+    this.pushStateNow();
+  }
+
+  private async tryHandleBuiltinSlashText(rawText: string): Promise<boolean> {
+    const trimmed = rawText.trim();
+    if (!trimmed.startsWith('/')) return false;
+    const match = trimmed.match(/^\/([a-zA-Z0-9_-]+)(?:\s+([\s\S]*))?$/);
+    if (!match) return false;
+    const name = match[1].toLowerCase();
+    const args = (match[2] || '').trim();
+    const isBuiltin = BUILTIN_SLASH_COMMANDS.some((c) => c.name === name);
+    if (!isBuiltin) return false;
+    await this.executeSlashCommand(name, args);
+    return true;
+  }
+
+  private appendInfoCard(markdown: string): void {
+    this.items.push({
+      kind: 'assistant',
+      id: `cmd-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      text: markdown,
+      isStreaming: false,
+      createdAt: Date.now(),
+    });
+    this.pushStateNow();
+  }
+
+  private async executeSlashCommand(rawName: string, args?: string): Promise<void> {
+    const name = rawName.replace(/^\/+/, '').toLowerCase();
+    const cwd = this.getWorkspaceCwd();
+
+    switch (name) {
+      case 'new':
+      case 'clear': {
+        await this.newSession();
+        return;
+      }
+
+      case 'history': {
+        this.postMessage({ type: 'openHistory' });
+        return;
+      }
+
+      case 'settings': {
+        await vscode.commands.executeCommand('workbench.action.openSettings', 'droidSidebar');
+        return;
+      }
+
+      case 'account': {
+        await vscode.env.openExternal(vscode.Uri.parse('https://app.factory.ai/settings/account'));
+        this.items.push({
+          kind: 'notice',
+          id: `cmd-account-${Date.now()}`,
+          text: '已在浏览器中打开 Factory 账户页面',
+          tone: 'info',
+          createdAt: Date.now(),
+        });
+        this.pushStateNow();
+        return;
+      }
+
+      case 'billing': {
+        await vscode.env.openExternal(vscode.Uri.parse('https://app.factory.ai/settings/billing'));
+        this.items.push({
+          kind: 'notice',
+          id: `cmd-billing-${Date.now()}`,
+          text: '已在浏览器中打开 Factory 账单页面',
+          tone: 'info',
+          createdAt: Date.now(),
+        });
+        this.pushStateNow();
+        return;
+      }
+
+      case 'cwd': {
+        this.appendInfoCard(`**当前工作目录**\n\n\`${cwd}\``);
+        return;
+      }
+
+      case 'compact': {
+        if (!this.client?.isRunning()) return;
+        this.items.push({
+          kind: 'notice',
+          id: `cmd-compact-start-${Date.now()}`,
+          text: '正在压缩当前会话上下文...',
+          tone: 'compaction',
+          createdAt: Date.now(),
+        });
+        this.pushStateNow();
+        try {
+          await this.client.compactSession();
+          this.items.push({
+            kind: 'notice',
+            id: `cmd-compact-done-${Date.now()}`,
+            text: '会话上下文压缩完成',
+            tone: 'compaction',
+            createdAt: Date.now(),
+          });
+        } catch (err) {
+          this.items.push({
+            kind: 'notice',
+            id: `cmd-compact-err-${Date.now()}`,
+            text: `压缩上下文提示: ${err instanceof Error ? err.message : String(err)}`,
+            tone: 'warning',
+            createdAt: Date.now(),
+          });
+        }
+        this.pushStateNow();
+        return;
+      }
+
+      case 'status': {
+        const model =
+          this.availableModels.find((m) => m.modelId === this.settings.modelId)?.displayName ||
+          this.settings.modelId ||
+          '未知';
+        const skillCount = this.slashCommands.filter(
+          (c) => c.group === 'custom_skill' || c.group === 'builtin_skill'
+        ).length;
+        const tok = this.tokenUsage;
+        const lines = [
+          '### 当前 Droid 会话状态',
+          `- **会话 ID**: \`${this.sessionId || '未连接'}\``,
+          `- **工作目录**: \`${cwd}\``,
+          `- **当前模型**: ${model}（推理等级: \`${this.settings.reasoningEffort || 'default'}\`）`,
+          `- **自主权限**: \`${this.settings.autonomyLevel || 'high'}\`（\`${this.settings.autonomyMode || 'auto-high'}\`）`,
+          `- **已加载技能**: ${skillCount} 个（输入 \`/skills\` 查看详情）`,
+          `- **MCP 服务器**: ${this.mcpSummary ? `${this.mcpSummary.connected}/${this.mcpSummary.total} 已连接` : '0'}`,
+          tok
+            ? `- **累计 Token**: 输入 ${tok.inputTokens.toLocaleString()} / 输出 ${tok.outputTokens.toLocaleString()} / 缓存命中 ${(tok.cacheReadTokens || 0).toLocaleString()}`
+            : '- **累计 Token**: 0',
+        ];
+        this.appendInfoCard(lines.join('\n'));
+        return;
+      }
+
+      case 'cost': {
+        const tok = this.tokenUsage;
+        if (!tok) {
+          this.appendInfoCard('当前会话暂无 Token 消耗记录。');
+          return;
+        }
+        const lines = [
+          '### 当前会话用量统计',
+          `- **输入 Tokens**: ${tok.inputTokens.toLocaleString()}`,
+          `- **输出 Tokens**: ${tok.outputTokens.toLocaleString()}`,
+          `- **思考 Tokens**: ${(tok.thinkingTokens || 0).toLocaleString()}`,
+          `- **缓存创建 Tokens**: ${(tok.cacheCreationTokens || 0).toLocaleString()}`,
+          `- **缓存命中 Tokens**: ${(tok.cacheReadTokens || 0).toLocaleString()}`,
+          tok.factoryCredits !== undefined
+            ? `- **Factory Credits**: ${tok.factoryCredits.toLocaleString()}`
+            : '',
+        ].filter(Boolean);
+        this.appendInfoCard(lines.join('\n'));
+        return;
+      }
+
+      case 'mcp': {
+        const res = this.client?.isRunning()
+          ? await this.client.listMcpServers()
+          : { servers: [] };
+        if (res.servers.length === 0) {
+          this.appendInfoCard('### MCP 服务器\n\n当前未配置或未连接任何 MCP 服务器。可在终端运行 `droid mcp` 管理配置。');
+          return;
+        }
+        const rows = res.servers.map((s) => {
+          const sName = String(s.name || s.id || 'unknown');
+          const status = String(s.status || s.state || 'unknown');
+          return `- **${sName}** — \`${status}\``;
+        });
+        this.appendInfoCard(`### MCP 服务器 (${res.servers.length})\n\n${rows.join('\n')}`);
+        return;
+      }
+
+      case 'models': {
+        const visible = this.availableModels.filter((m) => !m.deprecated);
+        const rows = visible.map((m) => {
+          const active = m.modelId === this.settings.modelId ? ' **(当前)**' : '';
+          const efforts = (m.supportedReasoningEfforts || []).join(', ');
+          return `- **${m.displayName}**${active} — \`${m.modelId}\`${efforts ? `（推理: ${efforts}）` : ''}`;
+        });
+        this.appendInfoCard(`### 可用模型 (${visible.length})\n\n${rows.join('\n')}`);
+        return;
+      }
+
+      case 'skills': {
+        await this.refreshSlashCommands();
+        const customSkills = this.slashCommands.filter((c) => c.group === 'custom_skill');
+        const builtinSkills = this.slashCommands.filter((c) => c.group === 'builtin_skill');
+        const filterQ = (args || '').toLowerCase();
+        const fmt = (arr: SlashCommandItem[]) =>
+          arr
+            .filter(
+              (s) =>
+                !filterQ ||
+                s.name.toLowerCase().includes(filterQ) ||
+                s.description.toLowerCase().includes(filterQ)
+            )
+            .map((s) => {
+              const pathHint = s.filePath ? ` · \`${s.filePath}\`` : '';
+              return `- **/${s.name}** — ${s.description}${pathHint}`;
+            })
+            .join('\n');
+
+        const parts = [`### 已加载技能 (${customSkills.length + builtinSkills.length})`];
+        if (customSkills.length > 0) {
+          parts.push(`#### 个人 / 项目技能 (${customSkills.length})\n${fmt(customSkills) || '无匹配项'}`);
+        }
+        if (builtinSkills.length > 0) {
+          parts.push(`#### 内置技能 (${builtinSkills.length})\n${fmt(builtinSkills) || '无匹配项'}`);
+        }
+        parts.push('> 提示：点击路径可直接打开 `SKILL.md` 查看完整内容，或在输入框输入 `/技能名` 直接调用。');
+        this.appendInfoCard(parts.join('\n\n'));
+        return;
+      }
+
+      case 'help': {
+        const rows = BUILTIN_SLASH_COMMANDS.map((c) => `- **/${c.name}** — ${c.description}`);
+        const skillCount = this.slashCommands.filter(
+          (c) => c.group === 'custom_skill' || c.group === 'builtin_skill'
+        ).length;
+        this.appendInfoCard(
+          `### 可用斜杠命令\n\n${rows.join('\n')}\n\n此外当前环境还有 **${skillCount}** 个 Droid 技能，在输入框输入 \`/\` 即可检索并调用，或点菜单右侧眼睛图标直接打开查看源码。`
+        );
+        return;
+      }
+
+      default: {
+        // Non-builtin command / skill: forward directly to Droid as user message
+        const fullText = args ? `/${name} ${args}` : `/${name}`;
+        await this.handleSendUserMessage(fullText);
+      }
+    }
+  }
+
   private getMergedSessions(cwd: string) {
     const localSessions = listLocalDroidSessions(cwd);
     const storedSessions = this.store.list(cwd);
@@ -1355,6 +1671,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
       items: this.items,
       pendingPermissions: this.pendingPermissions,
       pendingAskUsers: this.pendingAskUsers,
+      slashCommands: this.slashCommands,
       sessions: this.getMergedSessions(cwd),
       activeEditor: this.activeEditor,
     };

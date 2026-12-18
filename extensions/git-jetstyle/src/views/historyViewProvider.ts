@@ -37,6 +37,14 @@ export class HistoryViewProvider implements vscode.WebviewViewProvider {
     return Boolean(this.view?.visible || this.editorPanel?.visible);
   }
 
+  async openBranchHistory(branchName: string): Promise<void> {
+    this.currentBranchFilter = branchName || '__ALL__';
+    this.currentFilePath = '';
+    this.currentQuery = '';
+    this.currentLimit = 120;
+    await this.openInBottomPanel();
+  }
+
   async openFileHistory(filePath: string): Promise<void> {
     this.currentFilePath = filePath.replace(/\\/g, '/');
     this.currentBranchFilter = '__ALL__';

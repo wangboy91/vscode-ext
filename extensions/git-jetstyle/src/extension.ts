@@ -141,6 +141,7 @@ export function activate(context: vscode.ExtensionContext): void {
 
     let entries: DiffFileEntry[];
     let currentBranch = '';
+    let matchedSubrepoPrefix: string | undefined;
 
     // Fast path: clicking a file in Commit panel (HEAD) reuses already-fetched status list (0 full-repo git scans!)
     if (targetRef === 'HEAD') {
@@ -160,8 +161,29 @@ export function activate(context: vscode.ExtensionContext): void {
         currentBranch = await git.getCurrentBranch();
       }
     } else {
-      entries = await git.getDiffFilesWithWorkingTree(targetRef);
+      // Detect if targetRef belongs to a Subtree subrepo remote (e.g. vigoai-engine/dev-en -> StoryKnowledgeEngine/)
+      const sub = getSubrepoService(repo?.path);
+      if (sub) {
+        const cfg = vscode.workspace.getConfiguration('gitJetStyle');
+        const subrepoMappings = cfg.get<Record<string, string>>('subrepoMappings', {});
+        const ignoredRemotes = cfg.get<string[]>('ignoredSubrepoRemotes', []);
+        const discovered = await sub.detectSubrepos(subrepoMappings, ignoredRemotes);
+        const matched = discovered.find((d) => targetRef.startsWith(`${d.remote}/`));
+        if (matched) {
+          matchedSubrepoPrefix = matched.prefix;
+        }
+      }
+
+      entries = matchedSubrepoPrefix
+        ? await git.getDiffFilesWithSubtreeWorkingTree(targetRef, matchedSubrepoPrefix)
+        : await git.getDiffFilesWithWorkingTree(targetRef);
       currentBranch = await git.getCurrentBranch();
+    }
+
+    if (entries.length === 0) {
+      const scopeHint = matchedSubrepoPrefix ? ` (${matchedSubrepoPrefix}/)` : '';
+      vscode.window.showInformationMessage(`当前工作区${scopeHint}与 '${targetRef}' 完全一致，没有差异`);
+      return;
     }
 
     const startIndex = focusPath
@@ -169,7 +191,8 @@ export function activate(context: vscode.ExtensionContext): void {
       : 0;
 
     if (entries.length > 0) {
-      mainProvider.setDiffSession(currentBranch, targetRef, entries, startIndex, targetRef !== 'HEAD');
+      const displayCurrent = matchedSubrepoPrefix ? `${currentBranch} (${matchedSubrepoPrefix})` : currentBranch;
+      mainProvider.setDiffSession(displayCurrent, targetRef, entries, startIndex, targetRef !== 'HEAD');
     }
 
     await DiffPanel.show(
@@ -253,6 +276,9 @@ export function activate(context: vscode.ExtensionContext): void {
       },
       onOpenHistory: () => {
         void historyProvider.openInBottomPanel();
+      },
+      onShowBranchHistory: (branchName) => {
+        void historyProvider.openBranchHistory(branchName);
       },
       onShowFileHistory: (filePath) => {
         void historyProvider.openFileHistory(filePath);

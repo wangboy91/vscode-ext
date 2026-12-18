@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.0
+
+- Added `/` slash command palette in the composer (triggered by typing `/` or clicking the command icon) with keyboard navigation (`↑`/`↓`/`Enter`/`Tab`/`Esc`) and instant search.
+- Dynamically loads Droid custom commands (`droid.list_commands`) and all enabled Skills (`droid.list_skills`), grouped cleanly with a one-click eye icon to open and inspect `SKILL.md` / command files directly in VS Code.
+- Implemented built-in slash commands: `/status`, `/skills`, `/mcp`, `/models`, `/cost`, `/compact` (via native `droid.compact_session`), `/new`, `/clear`, `/history`, `/cwd`, `/settings`, `/account`, `/billing`, and `/help`.
+
 ## 0.1.9
 
 - Added `@` mention autocomplete popover in the composer to reference **other Droid sessions** (automatically injects their conversation context from `~/.factory/sessions/` into the current prompt) as well as **workspace files**, with full keyboard navigation (`↑`/`↓`/`Enter`/`Tab`/`Esc`).

@@ -24,6 +24,7 @@ const INITIAL_STATE: WebviewStateSnapshot = {
   items: [],
   pendingPermissions: [],
   pendingAskUsers: [],
+  slashCommands: [],
   sessions: [],
 };
 
@@ -55,6 +56,9 @@ export const App: React.FC = () => {
         inputRef.current?.focus();
       } else if (msg.type === 'fileSearchResults') {
         setFileSearchResults(msg.files);
+      } else if (msg.type === 'openHistory') {
+        setHistoryOpen(true);
+        vscode.postMessage({ type: 'refreshSessions' });
       } else if (msg.type === 'focusInput') {
         setHistoryOpen(false);
         setTimeout(() => inputRef.current?.focus(), 50);
@@ -218,9 +222,19 @@ export const App: React.FC = () => {
         sessions={state.sessions}
         activeSessionId={state.sessionId}
         fileSearchResults={fileSearchResults}
+        slashCommands={state.slashCommands || []}
         queuedMessages={state.queuedMessages}
         onSend={handleSend}
         onSteer={handleSteer}
+        onRunSlashCommand={(name, args) =>
+          vscode.postMessage({ type: 'runSlashCommand', name, args })
+        }
+        onRefreshSlashCommands={() =>
+          vscode.postMessage({ type: 'refreshSlashCommands' })
+        }
+        onOpenFile={(filePath) =>
+          vscode.postMessage({ type: 'openFile', filePath })
+        }
         onPromoteQueued={(text) =>
           vscode.postMessage({ type: 'promoteQueued', text })
         }
