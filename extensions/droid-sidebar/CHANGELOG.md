@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.2.2
+
+- Added `/limits`, `/sessions`, and `/terminal` (launches native Droid CLI TUI in VS Code terminal resuming the current session) to the `/` slash command palette.
+- Improved `/` command search ranking so command name prefix/substring matches (e.g. `/li` -> `/limits`, `/billing`, `/fault-line`) strictly take priority over description matches.
+
 ## 0.2.1
 
 - Reorganized the composer bottom toolbar to match Codex's layout: slash commands, attachments, and autonomy/approval mode on the left; model selector, reasoning effort, and rounded action/send buttons on the right.

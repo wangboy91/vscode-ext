@@ -227,14 +227,30 @@ export const Composer: React.FC<Props> = ({
   const slashCandidates = useMemo<SlashCommandItem[]>(() => {
     if (!slash) return [];
     const q = slash.query.trim().toLowerCase();
-    return slashCommands
-      .filter(
-        (cmd) =>
-          !q ||
-          cmd.name.toLowerCase().includes(q) ||
-          cmd.description.toLowerCase().includes(q)
-      )
-      .slice(0, 40);
+    if (!q) {
+      return slashCommands.slice(0, 40);
+    }
+
+    // Rank name matches strictly ahead of description matches (like Droid CLI)
+    const scored: Array<{ cmd: SlashCommandItem; score: number }> = [];
+    for (const cmd of slashCommands) {
+      const name = cmd.name.toLowerCase();
+      const desc = cmd.description.toLowerCase();
+      if (name === q) {
+        scored.push({ cmd, score: 0 });
+      } else if (name.startsWith(q)) {
+        scored.push({ cmd, score: 1 });
+      } else if (name.includes(q)) {
+        scored.push({ cmd, score: 2 });
+      } else if (q.length >= 3 && desc.includes(q)) {
+        scored.push({ cmd, score: 3 });
+      }
+    }
+
+    return scored
+      .sort((a, b) => a.score - b.score || a.cmd.name.localeCompare(b.cmd.name))
+      .map((s) => s.cmd)
+      .slice(0, 30);
   }, [slash, slashCommands]);
 
   useEffect(() => {

@@ -141,6 +141,7 @@ function summarizeTool(name: string, input: Record<string, unknown>): string {
 }
 
 const BUILTIN_SLASH_COMMANDS: SlashCommandItem[] = [
+  { name: 'limits', description: '管理额度使用限制和超额偏好（查看用量并打开额度设置）', group: 'builtin', action: 'run' },
   { name: 'status', description: '查看当前会话状态、模型、目录与统计信息', group: 'builtin', action: 'run' },
   { name: 'skills', description: '查看当前已加载的全部技能列表与路径', group: 'builtin', action: 'run' },
   { name: 'mcp', description: '查看已配置的 MCP 服务器连接状态', group: 'builtin', action: 'run' },
@@ -150,10 +151,12 @@ const BUILTIN_SLASH_COMMANDS: SlashCommandItem[] = [
   { name: 'new', description: '开启一个全新的 Droid 会话', group: 'builtin', action: 'run' },
   { name: 'clear', description: '清空当前对话并开启新会话', group: 'builtin', action: 'run' },
   { name: 'history', description: '打开最近历史会话列表', group: 'builtin', action: 'run' },
+  { name: 'sessions', description: '打开最近历史会话列表', group: 'builtin', action: 'run' },
   { name: 'cwd', description: '查看当前会话的工作目录', group: 'builtin', action: 'run' },
   { name: 'settings', description: '打开 Droid Sidebar 插件设置', group: 'builtin', action: 'run' },
   { name: 'account', description: '在浏览器中打开 Factory 账户页面', group: 'builtin', action: 'run' },
   { name: 'billing', description: '在浏览器中打开 Factory 账单页面', group: 'builtin', action: 'run' },
+  { name: 'terminal', description: '在 VS Code 终端中启动原生 Droid TUI（用于 /limits 等终端专属界面）', group: 'builtin', action: 'run' },
   { name: 'help', description: '查看所有可用 / 命令说明', group: 'builtin', action: 'run' },
 ];
 
@@ -1427,8 +1430,34 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
         return;
       }
 
-      case 'history': {
+      case 'history':
+      case 'sessions': {
         this.postMessage({ type: 'openHistory' });
+        return;
+      }
+
+      case 'limits': {
+        const tok = this.tokenUsage;
+        const lines = [
+          '### 额度使用限制与超额偏好 (`/limits`)',
+          tok
+            ? `- **当前会话消耗**: 输入 ${tok.inputTokens.toLocaleString()} / 输出 ${tok.outputTokens.toLocaleString()} tokens${tok.factoryCredits !== undefined ? ` · **${tok.factoryCredits.toLocaleString()} Factory Credits**` : ''}`
+            : '- **当前会话消耗**: 0 tokens',
+          '',
+          '> 说明：Droid CLI 的 `stream-jsonrpc` 协议暂未向外部暴露实时额度条接口，已为你打开 Factory 账单与额度管理页面；如需在终端内交互查看，也可运行 `/terminal` 一键唤起原生 Droid TUI。',
+        ];
+        this.appendInfoCard(lines.join('\n'));
+        await vscode.env.openExternal(vscode.Uri.parse('https://app.factory.ai/settings/billing'));
+        return;
+      }
+
+      case 'terminal': {
+        const term = vscode.window.createTerminal({
+          name: 'Droid CLI',
+          cwd,
+        });
+        term.show();
+        term.sendText(this.sessionId ? `droid --resume ${this.sessionId}` : 'droid');
         return;
       }
 
